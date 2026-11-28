@@ -110,6 +110,6 @@ Atmosphere, stars, clouds, and a sea-level ocean share the floating origin. Time
 
 **Unfinished.** No rivers, weather, or feature stamps. The climate cubemap is still separate from the tectonic cubemap. Hotspots do not move height. The first chunk in each worker pays for its own plate bake.
 
-**Known issues.** A 512 bake is about a second, so a tectonic slider keeps the previous planet until the worker finishes. Climate samples can show a one-cell seam at a cube face. Forest is a thin windward band on the default tectonic shelves.
+**Known issues.** A 512 bake is about a second locally and longer on a GitHub runner, so engine tests allow two minutes and a tectonic slider keeps the previous planet until the worker finishes. Climate samples can show a one-cell seam at a cube face. Forest is a thin windward band on the default tectonic shelves.
 
 **Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.
