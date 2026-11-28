@@ -15,25 +15,6 @@ const TECTONIC_CHANNELS: ReadonlySet<DebugChannelId> = new Set([
   "hotspot",
 ]);
 
-function tectonicSample(
-  bake: GlobalBake,
-  chunk: ChunkData,
-  index: number,
-): Pick<
-  PlanetSample,
-  "plateId" | "crust" | "boundary" | "boundaryDistance" | "uplift" | "hotspot"
-> {
-  const fields = bake.sample(chunkVertexDirection(chunk.request, index));
-  return {
-    plateId: fields.plateId,
-    crust: fields.crust,
-    boundary: fields.boundary,
-    boundaryDistance: fields.boundaryDistance,
-    uplift: fields.uplift,
-    hotspot: fields.hotspot,
-  };
-}
-
 /** Vertex colors for an already-built chunk. Geometry stays cached when only the channel changes. */
 export function colorChunk(
   params: PlanetParams,
@@ -48,20 +29,39 @@ export function colorChunk(
     plateId: 0,
     crust: 0,
     boundary: 0,
-    boundaryDistance: 1,
+    boundaryDistance: 0,
     uplift: 0,
     hotspot: 0,
   };
   for (let index = 0; index < count; index++) {
-    const tectonic = fields ? tectonicSample(fields, chunk, index) : blank;
+    const tectonic = fields ? fields.sample(chunkVertexDirection(chunk.request, index)) : blank;
+    const wind = index * 3;
+    const sample: PlanetSample = {
+      height: chunk.height[index] ?? 0,
+      seaRelativeHeight: chunk.seaRelativeHeight[index] ?? 0,
+      plateId: tectonic.plateId,
+      crust: tectonic.crust,
+      boundary: tectonic.boundary,
+      boundaryDistance: tectonic.boundaryDistance,
+      uplift: tectonic.uplift,
+      hotspot: tectonic.hotspot,
+      temperature: chunk.temperature[index] ?? 0,
+      moisture: chunk.moisture[index] ?? 0,
+      rainfall: chunk.rainfall[index] ?? 0,
+      windX: chunk.wind[wind] ?? 0,
+      windY: chunk.wind[wind + 1] ?? 0,
+      windZ: chunk.wind[wind + 2] ?? 0,
+      oceanDistance: 0,
+      continentality: 0,
+      biomeId: chunk.biomeId[index] ?? 0,
+      secondaryBiomeId: chunk.biomeSecondary[index] ?? 0,
+      biomeWeight: chunk.biomeWeight[index] ?? 1,
+      materialId: chunk.materialId[index] ?? 0,
+    };
     const rgb = colorForChannel(
       channel,
       params,
-      {
-        height: chunk.height[index] ?? 0,
-        seaRelativeHeight: chunk.seaRelativeHeight[index] ?? 0,
-        ...tectonic,
-      },
+      sample,
       chunk.slope[index] ?? 0,
       chunk.request.lod,
     );

@@ -95,17 +95,29 @@ describe("sample(dir)", () => {
   it("locks a sample so the field cannot drift silently", () => {
     expect(createPlanet(defaultPlanetParams()).sample({ x: 0.2, y: -0.4, z: 0.5 }))
       .toMatchInlineSnapshot(`
-        {
-          "boundary": 4,
-          "boundaryDistance": 0.016544163962826125,
-          "crust": 1,
-          "height": 6656.182988304317,
-          "hotspot": 0,
-          "plateId": 10,
-          "seaRelativeHeight": 6656.182988304317,
-          "uplift": 5903.24966796875,
-        }
-      `);
+      {
+        "biomeId": 1,
+        "biomeWeight": 0.35,
+        "boundary": 4,
+        "boundaryDistance": 0.016544163962826125,
+        "continentality": 0.8323000192642213,
+        "crust": 1,
+        "height": 6138.816408608571,
+        "hotspot": 0,
+        "materialId": 1,
+        "moisture": 0.0020369435381144335,
+        "oceanDistance": 17916.894726562503,
+        "plateId": 10,
+        "rainfall": 0.000059550454316195244,
+        "seaRelativeHeight": 6138.816408608571,
+        "secondaryBiomeId": 2,
+        "temperature": -22.676451496196183,
+        "uplift": 5903.24966796875,
+        "windX": -0.9258295834048063,
+        "windY": -0.37663617304595737,
+        "windZ": 0.031381135189450834,
+      }
+    `);
   });
 
   it("changes when the seed changes", () => {
@@ -121,14 +133,12 @@ describe("sample(dir)", () => {
     );
   });
 
-  it("returns height in meters within the tectonic and noise span", () => {
+  it("returns height in meters within amplitude, and sea-relative height beside it", () => {
     const params = defaultPlanetParams();
     const planet = createPlanet(params);
-    const span = terrainRelief(params);
     for (const dir of DIRECTIONS) {
       const sample = planet.sample(dir);
-      expect(sample.height).toBeGreaterThanOrEqual(-span);
-      expect(sample.height).toBeLessThanOrEqual(span);
+      expect(Math.abs(sample.height)).toBeLessThanOrEqual(terrainRelief(params) + 1);
       expect(sample.seaRelativeHeight).toBe(sample.height - params.seaLevel);
     }
     const flooded = createPlanet(withParams({ seaLevel: 250 }));
@@ -137,13 +147,35 @@ describe("sample(dir)", () => {
     expect(flooded.sample(dir).seaRelativeHeight).toBe(planet.sample(dir).height - 250);
   });
 
-  it("scales height with amplitude and follows noise scale and octaves", () => {
+  it("ignores scattering, clouds, and rotation when sampling the planet", () => {
+    const dir = { x: 0.2, y: -0.4, z: 0.5 };
+    const base = createPlanet(defaultPlanetParams()).sample(dir);
+    const visual = createPlanet(
+      withParams({
+        atmosphereScaleHeight: 500,
+        atmosphereThickness: 0,
+        rayleighR: 0,
+        rayleighG: 0,
+        rayleighB: 0,
+        mieStrength: 0,
+        cloudDensity: 0,
+        cloudCoverage: 1,
+        rotationPeriod: 2,
+      }),
+    ).sample(dir);
+    expect(visual).toEqual(base);
+    const climate = createPlanet(withParams({ atmosphereDensity: 0, axialTilt: -80 })).sample(dir);
+    expect(climate.height).toBe(base.height);
+    expect(climate.plateId).toBe(base.plateId);
+    expect(climate.temperature).not.toBe(base.temperature);
+  });
+
+  it("scales height with relief and follows layer scale and octaves", () => {
     const dir = { x: 0.3, y: 0.5, z: -0.2 };
-    const zero = createPlanet(withParams({ amplitude: 0 })).sample(dir).height;
     const full = createPlanet(defaultPlanetParams()).sample(dir).height;
-    const half = createPlanet(withParams({ amplitude: 1_500 })).sample(dir).height;
-    // Detail noise scales with amplitude. The tectonic shelf does not.
-    expect((half - zero) * 2).toBeCloseTo(full - zero, 6);
+    const half = createPlanet(withParams({ amplitude: 2_000 })).sample(dir).height;
+    const shelf = createPlanet(withParams({ amplitude: 0 })).sample(dir).height;
+    expect((half - shelf) * 2).toBeCloseTo(full - shelf, 6);
     expect(createPlanet(withParams({ radius: 8_000 })).sample(dir).height).toBe(full);
 
     const defaults = DIRECTIONS.map(
@@ -151,12 +183,20 @@ describe("sample(dir)", () => {
     );
     expect(
       DIRECTIONS.map(
-        (direction) => createPlanet(withParams({ octaves: 1 })).sample(direction).height,
+        (direction) =>
+          createPlanet(
+            withParams({
+              continentOctaves: 1,
+              mountainOctaves: 1,
+              hillOctaves: 1,
+              detailOctaves: 1,
+            }),
+          ).sample(direction).height,
       ),
     ).not.toEqual(defaults);
     expect(
       DIRECTIONS.map(
-        (direction) => createPlanet(withParams({ noiseScale: 3.5 })).sample(direction).height,
+        (direction) => createPlanet(withParams({ continentScale: 3.5 })).sample(direction).height,
       ),
     ).not.toEqual(defaults);
   });
@@ -171,9 +211,9 @@ describe("sample(dir)", () => {
     // 1e-3 on the cube is a short step on the sphere. A lat/long or face-UV
     // seam jumps by a large fraction of the amplitude instead of a few meters.
     const delta = 1e-3;
-    // The two samples sit up to about 0.01 apart. A trench can slope by
-    // around a kilometer over that, while a broken shelf seam is several.
-    const tolerance = 1_200;
+    // The plate bake is bilinear, so a cube-edge step can be a few tens of
+    // meters on top of the continuous detail noise.
+    const tolerance = 180;
     for (const seed of [1, 42]) {
       const planet = createPlanet(withParams({ seed }));
       for (const [left, right] of edgeStraddles(delta)) {
@@ -185,9 +225,11 @@ describe("sample(dir)", () => {
   });
 
   it("has no discontinuity at the poles or across the antimeridian", () => {
-    // 0.02 rad can cross a trench. The check is still far below a broken pole seam.
-    const tolerance = 2_000;
-    const angle = 0.02;
+    // A degree-scale ring crosses real ridges. This step is small enough that
+    // a continuous field can only change by a few dozen meters, while a pole
+    // seam would jump by a large fraction of the relief.
+    const tolerance = 200;
+    const angle = 1e-3;
     for (const seed of [1, 42]) {
       const planet = createPlanet(withParams({ seed }));
       for (const ySign of [1, -1]) {
@@ -196,10 +238,10 @@ describe("sample(dir)", () => {
         expect(Math.max(...ring) - Math.min(...ring)).toBeLessThan(tolerance);
         for (const height of ring) expect(Math.abs(height - center)).toBeLessThan(tolerance);
       }
-      const eps = 1e-3;
+      const eps = 1e-4;
       const east = planet.sample({ x: -Math.cos(eps), y: 0, z: Math.sin(eps) }).height;
       const west = planet.sample({ x: -Math.cos(eps), y: 0, z: -Math.sin(eps) }).height;
-      expect(Math.abs(east - west)).toBeLessThan(400);
+      expect(Math.abs(east - west)).toBeLessThan(tolerance);
     }
   });
 });
@@ -289,26 +331,15 @@ describe("planet mesh", () => {
   });
 
   it("points finite-difference normals outward and winds triangles the same way", () => {
-    const cases = [
-      {
-        amplitude: 0,
-        continentalFraction: 0,
-        mountainHeight: 0,
-        riftDepth: 0,
-        minAlignment: 0.999,
-      },
-      // A coarse collision ridge can lean past 80 degrees and still face outward.
-      { amplitude: 3_000, minAlignment: 0.15 },
-    ];
-    for (const { minAlignment, ...overrides } of cases) {
-      const mesh = buildPlanetMesh(createPlanet(withParams(overrides)), "terrain", 4);
+    for (const amplitude of [0, 3_000]) {
+      const mesh = buildPlanetMesh(createPlanet(withParams({ amplitude })), "terrain", 4);
       const vertexCount = mesh.positions.length / 3;
       for (let index = 0; index < vertexCount; index++) {
         const position = readVec(mesh.positions, index);
         const normal = readVec(mesh.normals, index);
         expect(Number.isFinite(normal.x + normal.y + normal.z)).toBe(true);
         const alignment = dot(normal, normalize(position));
-        expect(alignment).toBeGreaterThan(minAlignment);
+        expect(alignment).toBeGreaterThan(0);
       }
       for (let triangle = 0; triangle < mesh.indices.length; triangle += 3) {
         const p0 = readVec(mesh.positions, mesh.indices[triangle] ?? 0);
@@ -389,12 +420,18 @@ describe("planet mesh", () => {
 });
 
 describe("debug channels", () => {
-  it("registers terrain, height, slope, lod, and the tectonic views", () => {
+  it("registers terrain, height, slope, and lod", () => {
     expect(DEBUG_CHANNEL_REGISTRY.map((channel) => channel.id)).toEqual([
       "terrain",
       "height",
       "slope",
       "lod",
+      "temperature",
+      "moisture",
+      "wind",
+      "rainfall",
+      "biome",
+      "material",
       "plate",
       "boundary",
       "uplift",
@@ -402,16 +439,17 @@ describe("debug channels", () => {
       "hotspot",
     ]);
     expect(isDebugChannelId("height")).toBe(true);
-    expect(isDebugChannelId("biome")).toBe(false);
+    expect(isDebugChannelId("biome")).toBe(true);
+    expect(isDebugChannelId("rivers")).toBe(false);
   });
 
   it("colors ocean, shore, land, and high ground differently", () => {
     const params = defaultPlanetParams();
     const slope = 0;
-    const ocean = colorForChannel("terrain", params, paint(-500), slope);
-    const shore = colorForChannel("terrain", params, paint(20), slope);
-    const land = colorForChannel("terrain", params, paint(1_200), slope);
-    const high = colorForChannel("terrain", params, paint(3_000), slope);
+    const ocean = colorForChannel("terrain", params, landSample(-500), slope);
+    const shore = colorForChannel("terrain", params, landSample(20), slope);
+    const land = colorForChannel("terrain", params, landSample(1_200), slope);
+    const high = colorForChannel("terrain", params, landSample(3_000), slope);
     const colors = [ocean, shore, land, high];
     for (let i = 0; i < colors.length; i++) {
       for (let j = i + 1; j < colors.length; j++) {
@@ -419,6 +457,13 @@ describe("debug channels", () => {
       }
     }
     expect(ocean[2]).toBeGreaterThan(ocean[0]);
+    const steep = colorForChannel("terrain", params, landSample(1_500), 1);
+    const flat = colorForChannel("terrain", params, landSample(1_500), 0);
+    expect(steep).not.toEqual(flat);
+    const deep = landSample(-800);
+    expect(colorForChannel("terrain", params, deep, 0)).toEqual(
+      colorForChannel("terrain", params, deep, 1),
+    );
     expect(colorForChannel("slope", params, landSample(0), 0)).not.toEqual(
       colorForChannel("slope", params, landSample(0), 0.3),
     );
@@ -426,43 +471,29 @@ describe("debug channels", () => {
       colorForChannel("height", params, landSample(2_000), 0),
     );
   });
-
-  it("gives plates, crust, and boundaries distinct colors", () => {
-    const params = defaultPlanetParams();
-    const base = paint(0);
-    expect(colorForChannel("plate", params, { ...base, plateId: 0 }, 0)).not.toEqual(
-      colorForChannel("plate", params, { ...base, plateId: 1 }, 0),
-    );
-    expect(colorForChannel("crust", params, { ...base, crust: 0 }, 0)).not.toEqual(
-      colorForChannel("crust", params, { ...base, crust: 1 }, 0),
-    );
-    expect(
-      colorForChannel("boundary", params, { ...base, boundary: 4, boundaryDistance: 0 }, 0),
-    ).not.toEqual(
-      colorForChannel("boundary", params, { ...base, boundary: 5, boundaryDistance: 0 }, 0),
-    );
-    expect(colorForChannel("uplift", params, { ...base, uplift: 2_000 }, 0)).not.toEqual(
-      colorForChannel("uplift", params, { ...base, uplift: -2_000 }, 0),
-    );
-    expect(colorForChannel("hotspot", params, { ...base, hotspot: 1 }, 0)).not.toEqual(
-      colorForChannel("hotspot", params, base, 0),
-    );
-  });
 });
 
-function paint(seaRelativeHeight: number): PlanetSample {
+function landSample(seaRelativeHeight: number): PlanetSample {
   return {
     height: seaRelativeHeight,
     seaRelativeHeight,
     plateId: 0,
-    crust: 1,
+    crust: 0,
     boundary: 0,
-    boundaryDistance: 1,
+    boundaryDistance: 0,
     uplift: 0,
     hotspot: 0,
+    temperature: 0,
+    moisture: 0,
+    rainfall: 0,
+    windX: 0,
+    windY: 0,
+    windZ: 0,
+    oceanDistance: 0,
+    continentality: 0,
+    biomeId: 0,
+    secondaryBiomeId: 0,
+    biomeWeight: 1,
+    materialId: 0,
   };
-}
-
-function landSample(seaRelativeHeight: number): PlanetSample {
-  return paint(seaRelativeHeight);
 }

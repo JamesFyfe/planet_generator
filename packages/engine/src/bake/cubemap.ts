@@ -1,4 +1,4 @@
-import { cubeFaceIndex, cubeFacePoint, cubeFaceUv, spherifyCube } from "../cubeSphere";
+import { cubeFaceIndex, cubeFaceUv, writeCubeFacePoint, writeSpherifyCube } from "../cubeSphere";
 import type { CubeFaceIndex } from "../cubeSphere";
 import type { Vec3 } from "../noise/domainWarp";
 
@@ -65,7 +65,7 @@ function readTexel(
   }
   const u = ((i + 0.5) / resolution) * 2 - 1;
   const v = ((j + 0.5) / resolution) * 2 - 1;
-  cubeFacePoint(face, u, v, scratch);
+  writeCubeFacePoint(face, u, v, scratch);
   const dominant = Math.max(Math.abs(scratch.x), Math.abs(scratch.y), Math.abs(scratch.z));
   if (!(dominant > 0)) return 0;
   scratch.x /= dominant;
@@ -177,8 +177,8 @@ export function fillCubemaps(
       const v = ((j + 0.5) / resolution) * 2 - 1;
       for (let i = 0; i < resolution; i++) {
         const u = ((i + 0.5) / resolution) * 2 - 1;
-        cubeFacePoint(face, u, v, cube);
-        spherifyCube(cube, dir);
+        writeCubeFacePoint(face, u, v, cube);
+        writeSpherifyCube(cube, dir);
         sample(dir, out);
         const index = texelIndex(face, resolution, i, j);
         for (let channel = 0; channel < specs.length; channel++) {

@@ -12,14 +12,13 @@ export interface Planet {
   /** Coarse fields shared by every chunk of this parameter set. */
   readonly bake: GlobalBake;
   sample(dir: Vec3): PlanetSample;
-  /** Main-thread chunk mesh. A worker can call the same `buildChunk` function. */
+  /** Chunk mesh for one node. Pure, so a worker can call the same function. */
   buildChunk(request: ChunkRequest): ChunkData;
 }
 
 /**
  * Frozen snapshot of `params`. Later edits to the caller's object do not
- * change samples or chunks from this planet. The bake is cached by the
- * tectonic inputs, so this only fills a cubemap when those inputs are new.
+ * change samples or chunks from this planet.
  */
 export function createPlanet(params: PlanetParams): Planet {
   const snapshot: PlanetParams = { ...params };
@@ -32,7 +31,7 @@ export function createPlanet(params: PlanetParams): Planet {
       return sampleDirection(snapshot, dir, bake);
     },
     buildChunk(request: ChunkRequest): ChunkData {
-      return buildChunkData(snapshot, request, bake);
+      return buildChunkData(snapshot, request);
     },
   };
 }

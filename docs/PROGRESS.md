@@ -62,16 +62,54 @@ Screenshots at seed 1, default params. Distances are from the planet center: orb
 
 **Next.** Unchanged.
 
-## 2026-11-28 — Phase 5 macro geology
+## 2026-11-27 — Phase 2 worker pool
 
-**Changed.** `PlanetParams` is version 3. The registry gained a Tectonics group: plate count, continental fraction, tectonic activity, mountain height, rift depth, boundary warp, and hotspot count. `createGlobalBake` fills a 512×512 cubemap per cube face once per parameter set. The explorer debounces edits by 80 ms, bakes in `bake.worker.ts`, and adopts the buffers before `createPlanet`. Chunks bilinear-sample that bake. Scalar channels wrap across cube edges; plate id, boundary kind, and crust stay nearest-texel.
+**Changed.** Chunk meshes are built in a Comlink pool (`apps/explorer/src/chunk.worker.ts`), constructed with `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })`. The production build emits `chunk.worker-*.js`. The pool is one core fewer than `hardwareConcurrency`, clamped to 1–4. Jobs are ordered by the screen error and distance `selectChunkPlan` already computed (largest error, then closest). `retain` cancels queued work that left the selection; an in-flight job can still fill the LRU, and its promise rejects so the mesh is not uploaded. The LRU holds 1024 payloads. Position, normal, color, and index buffers are transferred. The mesh manager keeps a coarser chunk on screen until every selected replacement is uploaded, and keeps finer meshes until a coarser selection is uploaded. It requests at most 64 new chunks a frame and uploads at most 8.
 
-Plates are a domain-warped spherical Voronoi diagram. Each has an id, an Euler pole and rate, and continental or oceanic crust. Continental plates grow from a few shuffled kernels, and each grown plate is steered into its parent so that shared boundary is a collision. Boundary kind comes from relative motion: collision, subduction, rift, ridge, or transform. Height is the crust shelf plus that relief. The existing fBm stays as detail on top. Hotspots are seeded points other phases can query; they do not move height.
+`pnpm perf` builds the explorer and flies from orbit (3.2 radii) to the surface in headless Chromium. Baseline on this machine, seed 1, default params, 1280×720: average frame 16.70 ms, worst frame 33.30 ms, longest animation-frame task 18.93 ms. Handling a worker message peaked at 0.24 ms. The worst `selectChunkPlan` call was 9.6 ms and the worst mesh sync was 9.2 ms, so the 18.9 ms frame is that work plus the draw, not a chunk build on the main thread. The flight ended 40 m above the surface (camera distance 49,901 m on the 50 km planet). Four worker scripts loaded with HTTP 200. Screenshots: `docs/screenshots/phase-2/seed-1-worker-orbit.png`, `seed-1-worker-ground.png`.
 
-Debug channels: plates, boundaries, uplift, crust, hotspots. Screenshots at seeds 1, 42, and 7: `docs/screenshots/phase-5/seed-1-plate.png`, `seed-1-boundary.png`, `seed-1-height.png`, and the same three views for seeds 42 and 7.
+**Unfinished.** Vertex morphing between LODs is still absent, so a refine swaps the parent for its children in one frame. `selectChunks` still measures distance to the sphere of `radius`.
 
-**Unfinished.** No climate, biomes, rivers, or feature layers. Hotspots do not affect height. Chunk generation is still on the main thread; only the bake is in a worker. There is no chunk worker pool.
+**Vercel preview.** [PR 5](https://github.com/JamesFyfe/planet_generator/pull/5) deployed and the Vercel check is Ready: https://planet-generator-git-cursor-414472a1-jamesfyfes-projects.vercel.app. An anonymous request is a 302 to Vercel SSO (Deployment Protection), and the saved CLI token is rejected, so the worker response was not loaded from that URL. The same production build, served by `vite preview`, requested `chunk.worker-D9QwYHvV.js` four times and each response was HTTP 200.
 
-**Known issues.** A 512 bake takes about 1.2 s, so a tectonic slider pauses the new planet until the worker finishes. The previous planet stays on screen. The cache holds four bakes, about 42 MB each. Coarse collision ridges can lean past 80° and still face outward. Relief is in meters, so the same mountains are subtle on a large planet and huge on a small one.
+**Known issues.** One frame interval in the scripted flight was 33.3 ms; the average stayed on a 60 fps cadence. Headless Chromium was launched with Metal (`--use-angle=metal`). Coastlines are still a vertex-color band. Chunk-edge normals are still one-sided. The ground screenshot is a close fill of the surface (2,046 chunks, max LOD 12); cracks would show the dark background and do not.
 
-**Next.** Phase 6 climate, or move chunk generation into a worker pool. The 16 ms chunk budget is already met on the main thread (about 2–4 ms per chunk after the bake is cached).
+**Next.** Phase 3 terrain fields. A signed-in look at the preview would still be worth it, because Deployment Protection blocked the anonymous worker check.
+
+## 2026-11-27 — Phase 3 layered terrain and shareable settings
+
+**Changed.** `PlanetParams` is version 3. `noiseScale` and `octaves` are gone. Height is a layered function of the unit direction: domain warp, a continent mask with a coast shelf, ridged mountains gated toward inland, hills, and fine detail. Layer weights are normalized and scaled by `amplitude` (label Relief, meters), then clamped to `[-amplitude, amplitude]`. Every layer knob is in the registry under World, Continents, Mountains, Hills, Detail, Warp, and Surface.
+
+Slope replaces the land color with rock between 0.28 and 0.72 rad. Ocean and the shore band ignore slope. The lit material injects `slope` and `seaHeight` and calls `sampleTriplanar` on a deterministic grain texture. Debug channels stay unlit vertex colors. Worker payloads also transfer sea-relative height and slope.
+
+The panel is generated from the registry and grouped. Earthlike, Highlands, and Archipelago apply their overrides and keep the current seed. The query string stores `v`, `seed`, and clamped non-default params; load restores it and later edits rewrite it with `replaceState`. Save and Load JSON use the same object. Unknown keys, including a version 2 query, are ignored.
+
+Screenshots at default params except the seed: `docs/screenshots/phase-3/seed-1-orbit.png`, `seed-1-ground.png`, `seed-42-orbit.png`, `seed-42-ground.png`, `seed-7-orbit.png`, `seed-7-ground.png`. Orbit is 3.2 radii. The ground frames are a stepped descent to about 11 km above the mean sphere, aimed at land.
+
+**Unfinished.** No plates, climate, rivers, or features. The triplanar hook samples placeholder grain, not a texture set. Vertex morphing between LODs is still absent.
+
+**Known issues.** Jumping the camera to the surface can leave coarse parents visible until every selected child has uploaded; stepping the distance down does not. A chunk is about 2 ms in the worker, heavier than the old five-octave fBm. Chunk-edge normals are still one-sided. Skirt depth can hit the quarter-edge cap because the layer frequency is higher than the old noise scale of 1. The grain is faint at orbit distance.
+
+**Next.** Phase 4: atmosphere, water, and lighting.
+
+## 2026-11-28 — Triplanar grain stays on the planet
+
+**Changed.** The lit shader adds `uCameraWorld` to the camera-relative vertex before `sampleTriplanar`. The mesh manager writes that uniform from the same camera it subtracts when placing chunks. Orbiting leaves the grain on the same geographic point.
+
+**Unfinished.** The hook still samples placeholder grain, not a texture set.
+
+**Known issues.** Float32 error on the restored position is an ulp of the camera distance, well under the 90 m tile. The other phase 3 issues are unchanged.
+
+**Next.** Phase 4: atmosphere, water, and lighting.
+
+## 2026-11-28 — Phases 4, 5, and 6 merged onto the layered terrain
+
+**Changed.** Phases 4 and 5 were branched before the layered height field and the chunk workers, so they did not merge. The three phases now sit on current `main` together. `PlanetParams` is version 6.
+
+Atmosphere, stars, clouds, and a sea-level ocean share the floating origin. Time stays outside the engine. Plate fields are baked once per tectonic parameter set; continents and boundary belts are that shelf, and the layered noise remains the detail. Climate advection reads that height, and material class reads crust, boundary, and hotspot from the same bake instead of the continent-mask stand-in. The phase screenshots are in `docs/screenshots/phase-4`, `phase-5`, and `phase-6`.
+
+**Unfinished.** No rivers, weather, or feature stamps. The climate cubemap is still separate from the tectonic cubemap. Hotspots do not move height. The first chunk in each worker pays for its own plate bake.
+
+**Known issues.** A 512 bake is about a second, so a tectonic slider keeps the previous planet until the worker finishes. Climate samples can show a one-cell seam at a cube face. Forest is a thin windward band on the default tectonic shelves.
+
+**Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.
