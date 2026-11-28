@@ -5,15 +5,18 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  Sphere,
+  Vector3,
 } from "three";
-import type { Group, Object3D, PerspectiveCamera } from "three";
+import type { Frustum, Group, Object3D, PerspectiveCamera } from "three";
+import { chunkCovers, chunkMeshKey, chunksToDisplay } from "./chunkCoverage";
 import type { ChunkAttachment } from "./layers/types";
-import { horizonOccluder, isBeyondHorizon, isSphereInFrustum } from "./culling";
+import { cameraFrustum, horizonOccluder, isBeyondHorizon } from "./culling";
+import { createTerrainMaterial } from "./terrainMaterial";
 
 /**
- * Generation boundary. The explorer implements this on the main thread today.
- * A worker pool can return a Promise instead; the mesh manager already waits
- * for it, so the scene graph does not need to change.
+ * Generation boundary. The explorer fulfills this from a worker pool.
+ * A synchronous source is still accepted so tests can build a mesh inline.
  */
 export interface ChunkMeshPayload {
   request: ChunkRequest;
@@ -21,17 +24,23 @@ export interface ChunkMeshPayload {
   normals: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
+  /** Sea-relative height, meters. One value per vertex. Drives the terrain shader. */
+  seaRelativeHeight?: Float32Array;
+  /** Slope in radians. One value per vertex. */
+  slope?: Float32Array;
   /** Planet-centered origin, meters. */
   origin: Vec3;
   boundingRadius: number;
   lit: boolean;
   /** Time spent inside the generator, milliseconds. */
   generateMs: number;
-  /**
-   * Surface-grid heights, including the skirt copies the terrain builder
-   * writes. Water reads the first `gridSize * gridSize` entries.
-   */
-  seaRelativeHeight?: Float32Array;
+  /** Primary biome index. */
+  biomeId?: Float32Array;
+  biomeSecondary?: Float32Array;
+  /** Weight of the primary biome. The remainder is the secondary. */
+  biomeWeight?: Float32Array;
+  materialId?: Float32Array;
+  /** Surface grid edge length, including the shared border. Water ignores skirts. */
   gridSize?: number;
   planetRadius?: number;
   seaLevel?: number;
@@ -66,18 +75,22 @@ export interface ChunkMeshManager {
 
 interface Resident {
   key: string;
+  request: ChunkRequest;
   mesh: Mesh;
   origin: Vec3;
   boundingRadius: number;
   extras: { attachment: ChunkAttachment; object: Object3D }[];
 }
 
-/** New meshes per call once the first shell exists. Each chunk is about a millisecond. */
-const DEFAULT_BUILDS_PER_FRAME = 32;
+/**
+ * GPU uploads per call. Generation runs off the main thread; this only bounds
+ * how many new geometries are created before the browser gets to paint.
+ * A parent-to-children swap is four meshes, and the six root faces fit too.
+ */
+const DEFAULT_BUILDS_PER_FRAME = 8;
 
-function chunkKey(request: ChunkRequest): string {
-  return `${request.face}:${request.lod}:${request.x}:${request.y}`;
-}
+/** New worker jobs per call. The selection is closest-first, and the pool reorders that batch by screen error. */
+const REQUESTS_PER_FRAME = 64;
 
 function isPromise(
   value: ChunkMeshPayload | Promise<ChunkMeshPayload>,
@@ -94,18 +107,38 @@ function isPromise(
 export function createChunkMeshManager(
   parent: Group,
   source: ChunkMeshSource,
-  options?: { buildsPerFrame?: number; attachments?: readonly ChunkAttachment[] },
+  options?: {
+    buildsPerFrame?: number;
+    attachments?: readonly ChunkAttachment[];
+    biomePalette?: Uint8Array;
+    materialPalette?: Uint8Array;
+    biomeCount?: number;
+    materialCount?: number;
+  },
 ): ChunkMeshManager {
   const buildsPerFrame = options?.buildsPerFrame ?? DEFAULT_BUILDS_PER_FRAME;
   const attachments = options?.attachments ?? [];
   const resident = new Map<string, Resident>();
+  const ready = new Map<string, ChunkMeshPayload>();
   const pending = new Set<string>();
+  const placeSphere = new Sphere();
+  const placeCenter = new Vector3();
   const litMaterial = new MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.86,
     metalness: 0,
   });
   const unlitMaterial = new MeshBasicMaterial({ vertexColors: true });
+  const terrain = createTerrainMaterial(
+    options?.biomePalette && options.materialPalette
+      ? {
+          biomeRgba: options.biomePalette,
+          biomeCount: options.biomeCount ?? 1,
+          materialRgba: options.materialPalette,
+          materialCount: options.materialCount ?? 1,
+        }
+      : undefined,
+  );
   let generation = 0;
   let cacheKey = "";
   let frame: ChunkMeshFrame | null = null;
@@ -113,15 +146,15 @@ export function createChunkMeshManager(
   let totalGenerateMs = 0;
   let generated = 0;
 
-  function stats(selection: readonly ChunkRequest[]): ChunkMeshStats {
+  function stats(selection: readonly ChunkRequest[], shown: ReadonlySet<string>): ChunkMeshStats {
     let visibleCount = 0;
     let maxLod = 0;
     for (const chunk of selection) maxLod = Math.max(maxLod, chunk.lod);
-    for (const entry of resident.values()) {
-      if (entry.mesh.visible) visibleCount += 1;
+    for (const key of shown) {
+      if (resident.get(key)?.mesh.visible) visibleCount += 1;
     }
     return {
-      chunkCount: resident.size,
+      chunkCount: shown.size,
       visibleCount,
       maxLod,
       lastGenerateMs,
@@ -141,24 +174,24 @@ export function createChunkMeshManager(
   function clearResidents(): void {
     for (const entry of resident.values()) disposeMesh(entry);
     resident.clear();
+    ready.clear();
     pending.clear();
     generated = 0;
     totalGenerateMs = 0;
     lastGenerateMs = 0;
   }
 
-  function place(entry: Resident): void {
+  function place(entry: Resident, frustum: Frustum): void {
     if (!frame) return;
     const renderX = entry.origin.x - frame.cameraWorld.x;
     const renderY = entry.origin.y - frame.cameraWorld.y;
     const renderZ = entry.origin.z - frame.cameraWorld.z;
     entry.mesh.position.set(renderX, renderY, renderZ);
     entry.mesh.updateMatrixWorld();
-    const inFrustum = isSphereInFrustum(
-      frame.camera,
-      { x: renderX, y: renderY, z: renderZ },
-      entry.boundingRadius,
-    );
+    placeCenter.set(renderX, renderY, renderZ);
+    placeSphere.center.copy(placeCenter);
+    placeSphere.radius = entry.boundingRadius;
+    const inFrustum = frustum.intersectsSphere(placeSphere);
     const overHorizon = isBeyondHorizon(
       frame.cameraWorld,
       entry.origin,
@@ -168,19 +201,56 @@ export function createChunkMeshManager(
     entry.mesh.visible = inFrustum && !overHorizon;
   }
 
-  function commit(payload: ChunkMeshPayload, key: string, builtGeneration: number): void {
-    pending.delete(key);
+  function remember(payload: ChunkMeshPayload, key: string, builtGeneration: number): void {
+    // A newer planet generation may already be using this key. Leave its
+    // pending flag alone; the stale payload is discarded.
     if (builtGeneration !== generation || !frame) return;
-    const wanted = new Set(frame.selection.map((request) => chunkKey(request)));
-    if (!wanted.has(key) || resident.has(key)) return;
+    pending.delete(key);
+    if (resident.has(key)) return;
+    const stillWanted = frame.selection.some((request) => chunkMeshKey(request) === key);
+    if (!stillWanted) return;
+    ready.set(key, payload);
+  }
+
+  function upload(payload: ChunkMeshPayload): void {
+    const key = chunkMeshKey(payload.request);
+    ready.delete(key);
+    if (resident.has(key)) return;
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(payload.positions, 3));
     geometry.setAttribute("normal", new BufferAttribute(payload.normals, 3));
     geometry.setAttribute("color", new BufferAttribute(payload.colors, 3));
     geometry.setIndex(new BufferAttribute(payload.indices, 1));
-    const mesh = new Mesh(geometry, payload.lit ? litMaterial : unlitMaterial);
+    const shaded =
+      payload.lit && payload.slope !== undefined && payload.seaRelativeHeight !== undefined;
+    if (payload.slope) geometry.setAttribute("slope", new BufferAttribute(payload.slope, 1));
+    if (payload.seaRelativeHeight) {
+      geometry.setAttribute("seaHeight", new BufferAttribute(payload.seaRelativeHeight, 1));
+    }
+    const vertexCount = payload.positions.length / 3;
+    geometry.setAttribute(
+      "biomeId",
+      new BufferAttribute(payload.biomeId ?? new Float32Array(vertexCount), 1),
+    );
+    geometry.setAttribute(
+      "biomeSecondary",
+      new BufferAttribute(payload.biomeSecondary ?? new Float32Array(vertexCount), 1),
+    );
+    geometry.setAttribute(
+      "biomeWeight",
+      new BufferAttribute(payload.biomeWeight ?? new Float32Array(vertexCount).fill(1), 1),
+    );
+    geometry.setAttribute(
+      "materialId",
+      new BufferAttribute(payload.materialId ?? new Float32Array(vertexCount), 1),
+    );
+    const mesh = new Mesh(
+      geometry,
+      shaded ? terrain.material : payload.lit ? litMaterial : unlitMaterial,
+    );
     mesh.name = `chunk:${key}`;
     mesh.frustumCulled = false;
+    mesh.visible = false;
     const extras: Resident["extras"] = [];
     for (const attachment of attachments) {
       const object = attachment.create(payload);
@@ -189,64 +259,114 @@ export function createChunkMeshManager(
       extras.push({ attachment, object });
     }
     parent.add(mesh);
-    const entry: Resident = {
+    resident.set(key, {
       key,
+      request: payload.request,
       mesh,
       origin: payload.origin,
       boundingRadius: payload.boundingRadius,
       extras,
-    };
-    resident.set(key, entry);
+    });
     lastGenerateMs = payload.generateMs;
     totalGenerateMs += payload.generateMs;
     generated += 1;
-    place(entry);
+  }
+
+  function residentRequests(): ChunkRequest[] {
+    return [...resident.values()].map((entry) => entry.request);
+  }
+
+  function availableRequests(): ChunkRequest[] {
+    return [...residentRequests(), ...[...ready.values()].map((payload) => payload.request)];
   }
 
   return {
     sync(next: ChunkMeshFrame): ChunkMeshStats {
       frame = next;
+      terrain.uniforms.uRadius.value = next.planetRadius;
+      terrain.uniforms.uAmplitude.value = next.relief;
+      // Same camera that place() subtracts. The shader adds it back so the
+      // grain stays on the planet instead of following the view.
+      terrain.uniforms.uCameraWorld.value.set(
+        next.cameraWorld.x,
+        next.cameraWorld.y,
+        next.cameraWorld.z,
+      );
       if (next.cacheKey !== cacheKey) {
         generation += 1;
         cacheKey = next.cacheKey;
         clearResidents();
       }
-      const wanted = new Set(next.selection.map((request) => chunkKey(request)));
-      for (const [key, entry] of resident) {
-        if (!wanted.has(key)) {
-          disposeMesh(entry);
-          resident.delete(key);
-        }
-      }
-      const missing = next.selection.filter((request) => {
-        const key = chunkKey(request);
-        return !resident.has(key) && !pending.has(key);
-      });
-      const budget = missing.length <= 8 ? missing.length : buildsPerFrame;
       const builtGeneration = generation;
-      for (const request of missing.slice(0, budget)) {
-        const key = chunkKey(request);
+      let requested = 0;
+      for (const request of next.selection) {
+        if (requested >= REQUESTS_PER_FRAME) break;
+        const key = chunkMeshKey(request);
+        if (resident.has(key) || ready.has(key) || pending.has(key)) continue;
+        requested += 1;
         pending.add(key);
         const result = source.buildChunk(request);
         if (isPromise(result)) {
           void result.then(
-            (payload) => commit(payload, key, builtGeneration),
+            (payload) => remember(payload, key, builtGeneration),
             () => {
-              pending.delete(key);
+              if (builtGeneration === generation) pending.delete(key);
             },
           );
         } else {
-          commit(result, key, builtGeneration);
+          remember(result, key, builtGeneration);
         }
       }
-      for (const entry of resident.values()) place(entry);
-      return stats(next.selection);
+
+      // Upload only the chunks the coverage set wants. A parent stays the
+      // coverage set until every replacement is ready, so a partial child
+      // batch is staged (hidden) across frames and swapped in one call.
+      const ideal = chunksToDisplay(next.selection, availableRequests());
+      const pendingUploads = ideal.filter((request) => {
+        const key = chunkMeshKey(request);
+        return !resident.has(key) && ready.has(key);
+      });
+      for (const request of pendingUploads.slice(0, buildsPerFrame)) {
+        const payload = ready.get(chunkMeshKey(request));
+        if (payload) upload(payload);
+      }
+
+      const draw = chunksToDisplay(next.selection, residentRequests());
+      const drawKeys = new Set(draw.map((request) => chunkMeshKey(request)));
+      const wanted = new Set(next.selection.map((request) => chunkMeshKey(request)));
+      const keep = new Set(drawKeys);
+      for (const entry of resident.values()) {
+        if (keep.has(entry.key) || !wanted.has(entry.key)) continue;
+        const waitingOnParent = draw.some(
+          (cover) => chunkCovers(cover, entry.request) && chunkMeshKey(cover) !== entry.key,
+        );
+        if (waitingOnParent) keep.add(entry.key);
+      }
+
+      const frustum = frame ? cameraFrustum(frame.camera) : null;
+      for (const [key, entry] of resident) {
+        if (!keep.has(key)) {
+          disposeMesh(entry);
+          resident.delete(key);
+          continue;
+        }
+        if (!drawKeys.has(key) || !frustum) {
+          entry.mesh.visible = false;
+          continue;
+        }
+        place(entry, frustum);
+      }
+      return stats(next.selection, drawKeys);
     },
     dispose(): void {
       generation += 1;
       clearResidents();
       litMaterial.dispose();
       unlitMaterial.dispose();
+      terrain.material.dispose();
+      terrain.texture.dispose();
+      terrain.biomeTexture.dispose();
+      terrain.materialTexture.dispose();
       frame = null;
     },
   };

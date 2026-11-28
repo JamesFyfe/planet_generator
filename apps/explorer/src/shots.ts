@@ -1,4 +1,9 @@
-import type { PlanetSample, Vec3 } from "@planet/engine";
+import type { Vec3 } from "@planet/engine";
+
+interface HeightSample {
+  height: number;
+  seaRelativeHeight: number;
+}
 import { sunDirection } from "@planet/renderer";
 import { spherical } from "./orbit";
 
@@ -38,7 +43,7 @@ function tangentToward(radial: Vec3, hint: Vec3): Vec3 {
 
 /** Land on the terminator, looking along the sun so the horizon glow is in frame. */
 export function findSunsetPose(
-  sample: (dir: Vec3) => PlanetSample,
+  sample: (dir: Vec3) => HeightSample,
   radius: number,
   tilt: number,
   periodHours: number,
@@ -76,7 +81,7 @@ export function findSunsetPose(
  * level even when the sample itself is wet.
  */
 export function findShorePose(
-  sample: (dir: Vec3) => PlanetSample,
+  sample: (dir: Vec3) => HeightSample,
   radius: number,
   timeSeconds: number,
   tiltDegrees = 23.4,

@@ -2,7 +2,10 @@ import { CUBE_FACE_COUNT, cubeFacePoint, spherifyCube } from "./cubeSphere";
 import type { CubeFaceIndex } from "./cubeSphere";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
+import { sampleClimate } from "./climate/bake";
 import { sampleDirection } from "./sample";
+import { terrainSkirtFrequency } from "./terrain";
+import { tectonicReliefMeters } from "./tectonics/fields";
 import { cross, dot, length, normalize, scale, sub } from "./vec3";
 
 /**
@@ -33,6 +36,18 @@ export interface ChunkData {
   seaRelativeHeight: Float32Array;
   /** Angle between the normal and the radial direction, radians. */
   slope: Float32Array;
+  /** Primary biome index. One value per vertex, skirts copied from the edge. */
+  biomeId: Float32Array;
+  biomeSecondary: Float32Array;
+  /** Weight of {@link biomeId}. The remainder is {@link biomeSecondary}. */
+  biomeWeight: Float32Array;
+  materialId: Float32Array;
+  /** Mean annual °C. */
+  temperature: Float32Array;
+  moisture: Float32Array;
+  rainfall: Float32Array;
+  /** Unit prevailing wind, xyz per vertex. */
+  wind: Float32Array;
   indices: Uint32Array;
   /**
    * Planet-centered reference point, meters, kept in float64.
@@ -104,13 +119,14 @@ function readVec3(buffer: Float64Array, index: number): Vec3 {
 /**
  * Skirt length has to hide a one-level T-junction. The missing midpoint can
  * deviate by about a noise gradient times the chunk edge, which grows with
- * amplitude and noise scale, so a fixed fraction of the edge is not enough
+ * relief and the layer frequencies, so a fixed fraction of the edge is not enough
  * at the slider extremes. The cap keeps a wild gradient from pulling the
  * skirt out through the far side of the planet.
  */
 function skirtDepth(params: PlanetParams, edgeLength: number): number {
   const gradient =
-    Math.abs(params.amplitude) * Math.max(params.noiseScale, 1) * (edgeLength / params.radius);
+    (Math.abs(params.amplitude) * terrainSkirtFrequency(params) + tectonicReliefMeters(params)) *
+    (edgeLength / params.radius);
   const depth = Math.max(edgeLength * 0.025, gradient * 2);
   return Math.min(depth, edgeLength * 0.25);
 }
@@ -192,6 +208,14 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
   const world = new Float64Array(vertexCount * 3);
   const height = new Float32Array(vertexCount);
   const seaRelativeHeight = new Float32Array(vertexCount);
+  const biomeId = new Float32Array(vertexCount);
+  const biomeSecondary = new Float32Array(vertexCount);
+  const biomeWeight = new Float32Array(vertexCount);
+  const materialId = new Float32Array(vertexCount);
+  const temperature = new Float32Array(vertexCount);
+  const moisture = new Float32Array(vertexCount);
+  const rainfall = new Float32Array(vertexCount);
+  const wind = new Float32Array(vertexCount * 3);
   const directions: Vec3[] = new Array(surfaceCount);
 
   for (let j = 0; j < grid; j++) {
@@ -222,6 +246,15 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       const direction = directions[index];
       if (!direction) throw new Error(`Missing chunk direction ${index}`);
       slope[index] = Math.acos(Math.min(1, Math.max(-1, dot(normal, direction))));
+      const climate = sampleClimate(params, direction, seaRelativeHeight[index] ?? 0, slope[index]);
+      biomeId[index] = climate.biomeId;
+      biomeSecondary[index] = climate.secondaryBiomeId;
+      biomeWeight[index] = climate.biomeWeight;
+      materialId[index] = climate.materialId;
+      temperature[index] = climate.temperature;
+      moisture[index] = climate.moisture;
+      rainfall[index] = climate.rainfall;
+      writeVec3(wind, index, { x: climate.windX, y: climate.windY, z: climate.windZ });
     }
   }
 
@@ -258,6 +291,18 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       height[skirt] = height[source] ?? 0;
       seaRelativeHeight[skirt] = seaRelativeHeight[source] ?? 0;
       slope[skirt] = slope[source] ?? 0;
+      biomeId[skirt] = biomeId[source] ?? 0;
+      biomeSecondary[skirt] = biomeSecondary[source] ?? 0;
+      biomeWeight[skirt] = biomeWeight[source] ?? 0;
+      materialId[skirt] = materialId[source] ?? 0;
+      temperature[skirt] = temperature[source] ?? 0;
+      moisture[skirt] = moisture[source] ?? 0;
+      rainfall[skirt] = rainfall[source] ?? 0;
+      const windSource = source * 3;
+      const windSkirt = skirt * 3;
+      wind[windSkirt] = wind[windSource] ?? 0;
+      wind[windSkirt + 1] = wind[windSource + 1] ?? 0;
+      wind[windSkirt + 2] = wind[windSource + 2] ?? 0;
     }
   }
 
@@ -311,6 +356,14 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
     height,
     seaRelativeHeight,
     slope,
+    biomeId,
+    biomeSecondary,
+    biomeWeight,
+    materialId,
+    temperature,
+    moisture,
+    rainfall,
+    wind,
     indices,
     origin,
     boundingRadius: boundingRadius + 0.5,
@@ -319,4 +372,41 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
 
 function angleBetween(a: Vec3, b: Vec3): number {
   return Math.acos(Math.min(1, Math.max(-1, dot(a, b))));
+}
+
+/** Unit direction of a chunk vertex, including skirt vertices copied from their edge. */
+export function chunkVertexDirection(request: ChunkRequest, index: number): Vec3 {
+  const grid = CHUNK_GRID_SIZE;
+  const surfaceCount = grid * grid;
+  const vertexCount = surfaceCount + grid * 4;
+  if (!Number.isInteger(index) || index < 0 || index >= vertexCount) {
+    throw new Error(`chunk vertex ${index} is outside 0..${vertexCount - 1}`);
+  }
+  let i: number;
+  let j: number;
+  if (index < surfaceCount) {
+    i = index % grid;
+    j = Math.floor(index / grid);
+  } else {
+    const alongEdge = index - surfaceCount;
+    const edge = Math.floor(alongEdge / grid);
+    const along = alongEdge - edge * grid;
+    if (edge === 0) {
+      i = 0;
+      j = along;
+    } else if (edge === 1) {
+      i = grid - 1;
+      j = along;
+    } else if (edge === 2) {
+      i = along;
+      j = 0;
+    } else {
+      i = along;
+      j = grid - 1;
+    }
+  }
+  const { u0, u1, v0, v1 } = chunkPatch(request);
+  const u = u0 + ((u1 - u0) * i) / (grid - 1);
+  const v = v0 + ((v1 - v0) * j) / (grid - 1);
+  return spherifyCube(cubeFacePoint(request.face, u, v));
 }

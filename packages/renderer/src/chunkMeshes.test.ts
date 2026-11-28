@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { BufferGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from "three";
+import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera } from "three";
 import type { ChunkRequest, Vec3 } from "@planet/engine";
 import { isBeyondHorizon } from "./culling";
 import { createChunkMeshManager, type ChunkMeshPayload, type ChunkMeshSource } from "./chunkMeshes";
+import { terrainCameraWorld } from "./terrainMaterial";
 
 const request = (face: ChunkRequest["face"], lod = 0, x = 0, y = 0): ChunkRequest => ({
   face,
@@ -143,61 +144,164 @@ describe("chunk mesh manager", () => {
     };
     expect(manager.sync(frame).chunkCount).toBe(0);
     expect(pending).toHaveLength(1);
-    manager.sync({ ...frame, cacheKey: "second" });
+    const second = { ...frame, cacheKey: "second" };
+    manager.sync(second);
     expect(pending).toHaveLength(2);
     pending[0]?.(payload({ x: 0, y: 100, z: 0 }, request(2)));
     await Promise.resolve();
+    manager.sync(second);
     expect(group.children).toHaveLength(0);
     pending[1]?.(payload({ x: 0, y: 100, z: 0 }, request(2)));
     await Promise.resolve();
+    expect(manager.sync(second).chunkCount).toBe(1);
     expect(group.children).toHaveLength(1);
+    manager.dispose();
+  });
+
+  it("keeps the parent visible until every child mesh is uploaded", async () => {
+    const group = new Group();
+    const pending = new Map<string, (payload: ChunkMeshPayload) => void>();
+    const source: ChunkMeshSource = {
+      buildChunk: (chunk) =>
+        new Promise<ChunkMeshPayload>((resolve) => {
+          pending.set(`${chunk.face}:${chunk.lod}:${chunk.x}:${chunk.y}`, resolve);
+        }),
+    };
+    const manager = createChunkMeshManager(group, source, { buildsPerFrame: 1 });
+    const cameraWorld = { x: 0, y: 0, z: 400 };
+    const base = {
+      cameraWorld,
+      camera: cameraLookingAt(cameraWorld),
+      cacheKey: "lod",
+      planetRadius: 100,
+      relief: 0,
+    };
+    const parent = request(0);
+    const children = [
+      request(0, 1, 0, 0),
+      request(0, 1, 1, 0),
+      request(0, 1, 0, 1),
+      request(0, 1, 1, 1),
+    ];
+    const visibleNames = () =>
+      group.children.filter((child) => child.visible).map((child) => child.name);
+
+    manager.sync({ ...base, selection: [parent] });
+    pending.get("0:0:0:0")?.(payload({ x: 0, y: 0, z: 100 }, parent));
+    await Promise.resolve();
+    manager.sync({ ...base, selection: [parent] });
+    expect(visibleNames()).toEqual(["chunk:0:0:0:0"]);
+
+    const [c0, c1, c2, c3] = children;
+    if (!c0 || !c1 || !c2 || !c3) throw new Error("expected four children");
+    manager.sync({ ...base, selection: children });
+    pending.get("0:1:0:0")?.(payload({ x: 0, y: 0, z: 100 }, c0));
+    pending.get("0:1:1:0")?.(payload({ x: 0, y: 0, z: 100 }, c1));
+    await Promise.resolve();
+    manager.sync({ ...base, selection: children });
+    expect(visibleNames()).toEqual(["chunk:0:0:0:0"]);
+
+    pending.get("0:1:0:1")?.(payload({ x: 0, y: 0, z: 100 }, c2));
+    pending.get("0:1:1:1")?.(payload({ x: 0, y: 0, z: 100 }, c3));
+    await Promise.resolve();
+    for (let step = 0; step < 4; step += 1) manager.sync({ ...base, selection: children });
+    expect(visibleNames().sort()).toEqual([
+      "chunk:0:1:0:0",
+      "chunk:0:1:0:1",
+      "chunk:0:1:1:0",
+      "chunk:0:1:1:1",
+    ]);
+    expect(group.children.some((child) => child.name === "chunk:0:0:0:0")).toBe(false);
+
+    manager.sync({ ...base, selection: [parent] });
+    expect(visibleNames().sort()).toEqual([
+      "chunk:0:1:0:0",
+      "chunk:0:1:0:1",
+      "chunk:0:1:1:0",
+      "chunk:0:1:1:1",
+    ]);
+    pending.get("0:0:0:0")?.(payload({ x: 0, y: 0, z: 100 }, parent));
+    await Promise.resolve();
+    manager.sync({ ...base, selection: [parent] });
+    expect(visibleNames()).toEqual(["chunk:0:0:0:0"]);
     manager.dispose();
   });
 });
 
-describe("chunk attachments", () => {
-  it("parents an attachment to the chunk and drops it with the chunk", () => {
+describe("terrain shader attributes", () => {
+  it("binds slope and sea height and shades that chunk without vertex colors", () => {
     const group = new Group();
     const source: ChunkMeshSource = {
-      buildChunk: (chunk) => payload({ x: 10, y: 0, z: 0 }, chunk),
+      buildChunk: (chunk) => ({
+        ...payload({ x: 0, y: 0, z: 100 }, chunk),
+        slope: new Float32Array([0.1, 0.4, 0.8]),
+        seaRelativeHeight: new Float32Array([20, 400, -30]),
+      }),
     };
-    const created: string[] = [];
-    const manager = createChunkMeshManager(group, source, {
-      attachments: [
-        {
-          name: "marker",
-          create: () => {
-            created.push("yes");
-            const mesh = new Mesh(new BufferGeometry(), new MeshBasicMaterial());
-            mesh.name = "marker";
-            return mesh;
-          },
-          dispose: (object) => {
-            if (object instanceof Mesh) object.geometry.dispose();
-          },
-        },
-      ],
-    });
-    const cameraWorld = { x: 0, y: 0, z: 40 };
+    const manager = createChunkMeshManager(group, source);
+    const cameraWorld = { x: 0, y: 0, z: 400 };
     manager.sync({
       selection: [request(0)],
       cameraWorld,
       camera: cameraLookingAt(cameraWorld),
-      cacheKey: "attach",
-      planetRadius: 100,
-      relief: 0,
+      cacheKey: "terrain",
+      planetRadius: 50_000,
+      relief: 4_000,
     });
-    expect(created).toEqual(["yes"]);
-    expect(group.children[0]?.children[0]?.name).toBe("marker");
+    const mesh = group.children[0];
+    expect(mesh).toBeInstanceOf(Mesh);
+    if (!(mesh instanceof Mesh)) throw new Error("expected a mesh");
+    expect(mesh.geometry.getAttribute("slope")?.count).toBe(3);
+    expect(mesh.geometry.getAttribute("seaHeight")?.count).toBe(3);
+    expect(mesh.material).toBeInstanceOf(MeshStandardMaterial);
+    if (!(mesh.material instanceof MeshStandardMaterial)) throw new Error("expected a material");
+    expect(mesh.material.vertexColors).toBe(false);
+    manager.dispose();
+  });
+
+  it("adds the camera back onto the chunk so the triplanar point stays put", () => {
+    const group = new Group();
+    const origin = { x: 12_000, y: -40, z: 8_000 };
+    const source: ChunkMeshSource = {
+      buildChunk: (chunk) => ({
+        ...payload(origin, chunk),
+        slope: new Float32Array([0.1, 0.4, 0.8]),
+        seaRelativeHeight: new Float32Array([20, 400, -30]),
+      }),
+    };
+    const manager = createChunkMeshManager(group, source);
+    const first = { x: 10_000, y: -200, z: 40_000 };
+    const frame = {
+      selection: [request(0)],
+      cameraWorld: first,
+      camera: cameraLookingAt(first),
+      cacheKey: "terrain",
+      planetRadius: 50_000,
+      relief: 4_000,
+    };
+    manager.sync(frame);
+    const mesh = group.children[0];
+    if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) {
+      throw new Error("expected a terrain mesh");
+    }
+    const camera = terrainCameraWorld(mesh.material);
+    if (!camera) throw new Error("expected a terrain camera uniform");
+    expect(mesh.position.x + camera.x).toBeCloseTo(origin.x, 3);
+    expect(mesh.position.y + camera.y).toBeCloseTo(origin.y, 3);
+    expect(mesh.position.z + camera.z).toBeCloseTo(origin.z, 3);
+
+    const second = { x: -80_000, y: 500, z: 12_000 };
     manager.sync({
-      selection: [],
-      cameraWorld,
-      camera: cameraLookingAt(cameraWorld),
-      cacheKey: "attach",
-      planetRadius: 100,
-      relief: 0,
+      ...frame,
+      cameraWorld: second,
+      camera: cameraLookingAt(second),
     });
-    expect(group.children).toHaveLength(0);
+    expect(camera.x).toBeCloseTo(second.x, 3);
+    expect(camera.y).toBeCloseTo(second.y, 3);
+    expect(camera.z).toBeCloseTo(second.z, 3);
+    expect(mesh.position.x + camera.x).toBeCloseTo(origin.x, 3);
+    expect(mesh.position.y + camera.y).toBeCloseTo(origin.y, 3);
+    expect(mesh.position.z + camera.z).toBeCloseTo(origin.z, 3);
     manager.dispose();
   });
 });

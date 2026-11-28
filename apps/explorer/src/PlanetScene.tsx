@@ -1,4 +1,12 @@
-import { createPlanet, selectChunks } from "@planet/engine";
+import {
+  BIOME_COUNT,
+  MATERIAL_COUNT,
+  biomePaletteRgba,
+  createPlanet,
+  materialPaletteRgba,
+  selectChunkPlan,
+  terrainRelief,
+} from "@planet/engine";
 import type { Planet, Vec3 } from "@planet/engine";
 import { createChunkMeshManager, createPlanetVisuals, sunDirection } from "@planet/renderer";
 import type { ChunkMeshManager, PlanetVisuals } from "@planet/renderer";
@@ -6,6 +14,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Group, PerspectiveCamera } from "three";
+import { ensureGlobalBake } from "./bakeClient";
 import { createPlanetChunkSource } from "./chunkSource";
 import { formatChunkStats } from "./chunkStats";
 import { applyOrbitDrag, pitchedLook, spherical, surfacePitch, viewUp } from "./orbit";
@@ -36,11 +45,11 @@ interface PlanetCameraApi {
 export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement | null> }) {
   const params = usePlanetStore((state) => state.params);
   const debugChannel = usePlanetStore((state) => state.debugChannel);
+  const timeScale = usePlanetStore((state) => state.timeScale);
   const [displayParams, setDisplayParams] = useState(params);
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
   const gl = useThree((state) => state.gl);
-  const timeScale = usePlanetStore((state) => state.timeScale);
   const root = useMemo(() => new Group(), []);
   const orbit = useRef<OrbitState>({
     theta: 0.75,
@@ -53,7 +62,7 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
   const timeRef = useRef(0);
   const timeScaleRef = useRef(timeScale);
   timeScaleRef.current = timeScale;
-  const planetRef = useRef<Planet>(createPlanet(displayParams));
+  const planetRef = useRef<Planet | null>(null);
   const channelRef = useRef(debugChannel);
   const managerRef = useRef<ChunkMeshManager | null>(null);
   const visualsRef = useRef<PlanetVisuals | null>(null);
@@ -64,14 +73,28 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     return () => window.clearTimeout(handle);
   }, [params, displayParams]);
 
-  const planet = useMemo(() => createPlanet(displayParams), [displayParams]);
-  planetRef.current = planet;
   channelRef.current = debugChannel;
+
+  useEffect(() => {
+    let cancelled = false;
+    const next = displayParams;
+    void ensureGlobalBake(next).then(() => {
+      if (cancelled) return;
+      planetRef.current = createPlanet(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayParams]);
 
   const source = useMemo(
     () =>
       createPlanetChunkSource(
-        () => planetRef.current,
+        () => {
+          const planet = planetRef.current;
+          if (!planet) throw new Error("planet is not baked yet");
+          return planet;
+        },
         () => channelRef.current,
       ),
     [],
@@ -82,6 +105,10 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     visualsRef.current = visuals;
     const manager = createChunkMeshManager(root, source, {
       attachments: [visuals.waterAttachment],
+      biomePalette: biomePaletteRgba(),
+      materialPalette: materialPaletteRgba(),
+      biomeCount: BIOME_COUNT,
+      materialCount: MATERIAL_COUNT,
     });
     managerRef.current = manager;
     return () => {
@@ -91,6 +118,10 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       if (visualsRef.current === visuals) visualsRef.current = null;
     };
   }, [root, source]);
+
+  useEffect(() => {
+    return () => source.dispose();
+  }, [source]);
 
   useEffect(() => {
     const element = gl.domElement;
@@ -184,14 +215,15 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       },
       frameOrbit: () => {
         usePlanetStore.getState().setTimeScale(0);
-        const params = planetRef.current.params;
+        const active = planetRef.current?.params;
+        if (!active) return;
         const facing = spherical(1, 0.75, 0.95);
         let bestTime = 0;
         let bestScore = Number.POSITIVE_INFINITY;
-        const period = params.rotationPeriod * 3600;
+        const period = active.rotationPeriod * 3600;
         for (let step = 0; step < 72; step++) {
           const time = (step / 72) * period;
-          const sun = sunDirection(params.axialTilt, params.rotationPeriod, time);
+          const sun = sunDirection(active.axialTilt, active.rotationPeriod, time);
           const elev = facing.x * sun.x + facing.y * sun.y + facing.z * sun.z;
           const score = Math.abs(elev - 0.22);
           if (score < bestScore) {
@@ -202,30 +234,32 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
         timeRef.current = bestTime;
         orbit.current.theta = 0.75;
         orbit.current.phi = 0.95;
-        orbit.current.distance = params.radius * ORBIT_RADIUS_SCALE;
+        orbit.current.distance = active.radius * ORBIT_RADIUS_SCALE;
         orbit.current.glance = null;
         orbit.current.pitchOverride = 0;
       },
       frameSunset: () => {
-        const planet = planetRef.current;
+        const active = planetRef.current;
+        if (!active) return;
         applyPose(
           findSunsetPose(
-            (dir) => planet.sample(dir),
-            planet.params.radius,
-            planet.params.axialTilt,
-            planet.params.rotationPeriod,
+            (dir) => active.sample(dir),
+            active.params.radius,
+            active.params.axialTilt,
+            active.params.rotationPeriod,
           ),
         );
       },
       frameShore: () => {
-        const planet = planetRef.current;
+        const active = planetRef.current;
+        if (!active) return;
         applyPose(
           findShorePose(
-            (dir) => planet.sample(dir),
-            planet.params.radius,
+            (dir) => active.sample(dir),
+            active.params.radius,
             timeRef.current,
-            planet.params.axialTilt,
-            planet.params.rotationPeriod,
+            active.params.axialTilt,
+            active.params.rotationPeriod,
           ),
         );
       },
@@ -235,7 +269,7 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
         store.setParam("atmosphereDensity", 0);
         store.setParam("cloudDensity", 0);
         store.setParam("cloudCoverage", 0);
-        const radius = planetRef.current.params.radius;
+        const radius = usePlanetStore.getState().params.radius;
         orbit.current.distance = radius * ORBIT_RADIUS_SCALE;
         orbit.current.glance = null;
         orbit.current.pitchOverride = 0;
@@ -257,6 +291,7 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     if (!(camera instanceof PerspectiveCamera)) return;
     timeRef.current += Math.min(delta, 0.05) * timeScaleRef.current;
     const active = planetRef.current;
+    if (!active) return;
     const radius = active.params.radius;
     const state = orbit.current;
     if (state.distance < 0 || radiusScale.current === 0) {
@@ -270,7 +305,8 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     const unit = spherical(1, state.theta, state.phi);
     const ground = radius + active.sample(unit).height;
     const minDistance = ground + SURFACE_CLEARANCE_M;
-    const maxDistance = radius * MAX_RADIUS_SCALE + Math.abs(active.params.amplitude);
+    const relief = terrainRelief(active.params);
+    const maxDistance = radius * MAX_RADIUS_SCALE + relief;
     state.distance = Math.min(maxDistance, Math.max(minDistance, state.distance));
 
     const cameraWorld = spherical(state.distance, state.theta, state.phi);
@@ -284,22 +320,24 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     const clearance = Math.max(1, state.distance - ground);
     camera.near = Math.max(0.2, Math.min(clearance * 0.1, 2_000));
     const shell = radius + active.params.seaLevel + active.params.atmosphereThickness;
-    camera.far = Math.max(
-      camera.near + 1,
-      state.distance + shell + Math.abs(active.params.amplitude) + 2_000,
-    );
+    camera.far = Math.max(camera.near + 1, state.distance + shell + relief + 2_000);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
 
     const manager = managerRef.current;
     if (!manager) return;
-    const selection = selectChunks({
+    const lodInput = {
       cameraPosition: cameraWorld,
       radius,
       fovY: (camera.fov * Math.PI) / 180,
       screenHeight: Math.max(1, size.height * gl.getPixelRatio()),
-      relief: Math.abs(active.params.amplitude),
-    });
+      relief,
+    };
+    const selectStarted = performance.now();
+    const plan = selectChunkPlan(lodInput);
+    const retainStarted = performance.now();
+    source.retain(plan.chunks, lodInput, plan.scores);
+    const syncStarted = performance.now();
     visualsRef.current?.update({
       params: active.params,
       timeSeconds: timeRef.current,
@@ -307,14 +345,24 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       camera,
     });
     const stats = manager.sync({
-      selection,
+      selection: plan.chunks,
       cameraWorld,
       camera,
       cacheKey: terrainCacheKey(channelRef.current, active.params),
       planetRadius: radius,
-      relief: Math.abs(active.params.amplitude),
+      relief,
     });
     if (statsRef.current) statsRef.current.textContent = formatChunkStats(stats);
+    const finished = performance.now();
+    const perfHost = window as Window & {
+      __planetPerf?: { selectMs: number; retainMs: number; syncMs: number };
+    };
+    const previous = perfHost.__planetPerf;
+    perfHost.__planetPerf = {
+      selectMs: Math.max(previous?.selectMs ?? 0, retainStarted - selectStarted),
+      retainMs: Math.max(previous?.retainMs ?? 0, syncStarted - retainStarted),
+      syncMs: Math.max(previous?.syncMs ?? 0, finished - syncStarted),
+    };
   });
 
   return <primitive object={root} />;

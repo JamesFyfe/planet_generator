@@ -4,11 +4,15 @@ import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
 import { sampleDirection } from "./sample";
 import type { PlanetSample } from "./sample";
+import type { GlobalBake } from "./tectonics/bake";
+import { getGlobalBake } from "./tectonics/bake";
 
 export interface Planet {
   readonly params: PlanetParams;
+  /** Coarse fields shared by every chunk of this parameter set. */
+  readonly bake: GlobalBake;
   sample(dir: Vec3): PlanetSample;
-  /** Main-thread chunk mesh. A worker can call the same `buildChunk` function. */
+  /** Chunk mesh for one node. Pure, so a worker can call the same function. */
   buildChunk(request: ChunkRequest): ChunkData;
 }
 
@@ -19,10 +23,12 @@ export interface Planet {
 export function createPlanet(params: PlanetParams): Planet {
   const snapshot: PlanetParams = { ...params };
   Object.freeze(snapshot);
+  const bake = getGlobalBake(snapshot);
   return {
     params: snapshot,
+    bake,
     sample(dir: Vec3): PlanetSample {
-      return sampleDirection(snapshot, dir);
+      return sampleDirection(snapshot, dir, bake);
     },
     buildChunk(request: ChunkRequest): ChunkData {
       return buildChunkData(snapshot, request);

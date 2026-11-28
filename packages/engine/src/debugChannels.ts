@@ -1,6 +1,10 @@
+import { BIOMES } from "./data/biomes";
+import { MATERIALS } from "./data/materials";
 import type { PlanetParams } from "./params";
 import type { PlanetSample } from "./sample";
-import { clamp } from "./vec3";
+import { CONTINENT_SHELF_M, OCEAN_BASIN_M, tectonicActivity } from "./tectonics/fields";
+import { BoundaryKind, CrustKind } from "./tectonics/plates";
+import { clamp, smoothstep } from "./vec3";
 
 export interface DebugChannelMeta {
   id: string;
@@ -21,6 +25,17 @@ export const DEBUG_CHANNEL_REGISTRY = [
   { id: "height", label: "Height", lit: false },
   { id: "slope", label: "Slope", lit: false },
   { id: "lod", label: "LOD", lit: false },
+  { id: "temperature", label: "Temperature", lit: false },
+  { id: "moisture", label: "Moisture", lit: false },
+  { id: "wind", label: "Wind", lit: false },
+  { id: "rainfall", label: "Rainfall", lit: false },
+  { id: "biome", label: "Biome", lit: false },
+  { id: "material", label: "Material", lit: false },
+  { id: "plate", label: "Plates", lit: false },
+  { id: "boundary", label: "Boundaries", lit: false },
+  { id: "uplift", label: "Uplift", lit: false },
+  { id: "crust", label: "Crust", lit: false },
+  { id: "hotspot", label: "Hotspots", lit: false },
 ] as const satisfies readonly DebugChannelMeta[];
 
 export type DebugChannelId = (typeof DEBUG_CHANNEL_REGISTRY)[number]["id"];
@@ -49,6 +64,7 @@ const SHORE: Rgb = [0.84, 0.76, 0.52];
 const LAND: Rgb = [0.22, 0.46, 0.22];
 const HIGHLAND: Rgb = [0.4, 0.34, 0.24];
 const SNOW: Rgb = [0.93, 0.94, 0.95];
+const ROCK: Rgb = [0.45, 0.4, 0.36];
 
 const HEIGHT_LOW: Rgb = [0.04, 0.08, 0.38];
 const HEIGHT_MID: Rgb = [0.1, 0.72, 0.48];
@@ -80,27 +96,48 @@ const SHORE_AMPLITUDE_FRACTION = 0.08;
 /** Slopes of a few degrees are typical at the default amplitude. This maps them across the ramp. */
 const SLOPE_RAMP_RADIANS = 0.2;
 
+/**
+ * Rock starts around 16° and fully replaces the ground color by about 41°.
+ * The terrain shader uses the same window so the lit view matches this helper.
+ */
+const SLOPE_ROCK_START = 0.28;
+const SLOPE_ROCK_END = 0.72;
+
 function lerp(a: Rgb, b: Rgb, t: number): Rgb {
   const u = clamp(t, 0, 1);
   return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
 }
 
-function terrainColor(params: PlanetParams, sample: PlanetSample): Rgb {
+function terrainColor(params: PlanetParams, sample: PlanetSample, slope: number): Rgb {
   const shoreWidth = Math.max(
     Math.min(params.radius * SHORE_RADIUS_FRACTION, params.amplitude * SHORE_AMPLITUDE_FRACTION),
     1,
   );
   if (sample.seaRelativeHeight < 0) {
-    const depth = clamp(-sample.seaRelativeHeight / Math.max(params.amplitude, 1), 0, 1);
+    const activity = tectonicActivity(params);
+    const oceanSpan = Math.max(
+      OCEAN_BASIN_M + Math.max(0, params.riftDepth) * activity,
+      Math.abs(params.amplitude),
+      1,
+    );
+    const depth = clamp(-sample.seaRelativeHeight / oceanSpan, 0, 1);
     return lerp(OCEAN_SHALLOW, OCEAN_DEEP, depth);
   }
   if (sample.seaRelativeHeight < shoreWidth) {
     return SHORE;
   }
-  const landSpan = Math.max(params.amplitude - shoreWidth, 1);
+  const activity = tectonicActivity(params);
+  const landSpan = Math.max(
+    CONTINENT_SHELF_M + Math.max(0, params.mountainHeight) * activity,
+    Math.abs(params.amplitude) - shoreWidth,
+    1,
+  );
   const t = clamp((sample.seaRelativeHeight - shoreWidth) / landSpan, 0, 1);
-  if (t < 0.45) return lerp(LAND, HIGHLAND, t / 0.45);
-  return lerp(HIGHLAND, SNOW, (t - 0.45) / 0.55);
+  const ground =
+    t < 0.45 ? lerp(LAND, HIGHLAND, t / 0.45) : lerp(HIGHLAND, SNOW, (t - 0.45) / 0.55);
+  // Steep faces shed the biome tint. Beaches and ocean stay put so a cliff
+  // at the waterline does not turn the shallows into rock.
+  return lerp(ground, ROCK, smoothstep(SLOPE_ROCK_START, SLOPE_ROCK_END, slope));
 }
 
 function heightColor(params: PlanetParams, sample: PlanetSample): Rgb {
@@ -111,6 +148,116 @@ function heightColor(params: PlanetParams, sample: PlanetSample): Rgb {
   const t = (centered + 1) / 2;
   if (t < 0.5) return lerp(HEIGHT_LOW, HEIGHT_MID, t / 0.5);
   return lerp(HEIGHT_MID, HEIGHT_HIGH, (t - 0.5) / 0.5);
+}
+
+function hsl(hue: number, saturation: number, light: number): Rgb {
+  const h = ((hue % 1) + 1) % 1;
+  const c = (1 - Math.abs(2 * light - 1)) * saturation;
+  const hp = h * 6;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  const sector = Math.floor(hp);
+  const rgb =
+    sector === 0
+      ? [c, x, 0]
+      : sector === 1
+        ? [x, c, 0]
+        : sector === 2
+          ? [0, c, x]
+          : sector === 3
+            ? [0, x, c]
+            : sector === 4
+              ? [x, 0, c]
+              : [c, 0, x];
+  const m = light - c / 2;
+  return [(rgb[0] ?? 0) + m, (rgb[1] ?? 0) + m, (rgb[2] ?? 0) + m];
+}
+
+function plateColor(plateId: number): Rgb {
+  const hue = (Math.abs(Math.trunc(plateId)) * 0.61803398875) % 1;
+  return hsl(hue, 0.62, 0.52);
+}
+
+const BOUNDARY_INTERIOR: Rgb = [0.12, 0.13, 0.16];
+const BOUNDARY_COLORS: Readonly<Record<number, Rgb>> = {
+  [BoundaryKind.transform]: [0.93, 0.88, 0.28],
+  [BoundaryKind.rift]: [0.95, 0.55, 0.16],
+  [BoundaryKind.ridge]: [0.2, 0.78, 0.74],
+  [BoundaryKind.collision]: [0.9, 0.28, 0.22],
+  [BoundaryKind.subduction]: [0.58, 0.32, 0.86],
+};
+
+/** Bands fade out so the interior of a plate does not look like a boundary. */
+const BOUNDARY_BAND_RADIANS = 0.2;
+
+function boundaryColor(sample: PlanetSample): Rgb {
+  const color = BOUNDARY_COLORS[sample.boundary] ?? BOUNDARY_INTERIOR;
+  const fade = clamp(1 - sample.boundaryDistance / BOUNDARY_BAND_RADIANS, 0, 1);
+  return lerp(BOUNDARY_INTERIOR, color, fade);
+}
+
+const UPLIFT_DOWN: Rgb = [0.15, 0.35, 0.85];
+const UPLIFT_ZERO: Rgb = [0.18, 0.18, 0.2];
+const UPLIFT_UP: Rgb = [0.92, 0.45, 0.16];
+
+function upliftColor(params: PlanetParams, sample: PlanetSample): Rgb {
+  const span = Math.max(params.mountainHeight, params.riftDepth, 1);
+  const t = clamp(sample.uplift / span, -1, 1);
+  if (t < 0) return lerp(UPLIFT_ZERO, UPLIFT_DOWN, -t);
+  return lerp(UPLIFT_ZERO, UPLIFT_UP, t);
+}
+
+function crustColor(crust: number): Rgb {
+  return crust === CrustKind.continental ? [0.74, 0.58, 0.32] : [0.1, 0.28, 0.58];
+}
+
+const HOTSPOT_BASE: Rgb = [0.05, 0.06, 0.1];
+const HOTSPOT_HOT: Rgb = [1, 0.86, 0.35];
+
+function hotspotColor(sample: PlanetSample): Rgb {
+  return lerp(HOTSPOT_BASE, HOTSPOT_HOT, sample.hotspot);
+}
+
+const TEMPERATURE_COLD = -45;
+const TEMPERATURE_HOT = 40;
+
+function temperatureColor(temperature: number): Rgb {
+  const t = clamp((temperature - TEMPERATURE_COLD) / (TEMPERATURE_HOT - TEMPERATURE_COLD), 0, 1);
+  if (t < 0.45) return lerp([0.12, 0.28, 0.85], [0.55, 0.86, 0.9], t / 0.45);
+  if (t < 0.7) return lerp([0.55, 0.86, 0.9], [0.95, 0.82, 0.28], (t - 0.45) / 0.25);
+  return lerp([0.95, 0.82, 0.28], [0.85, 0.18, 0.12], (t - 0.7) / 0.3);
+}
+
+function moistureColor(moisture: number): Rgb {
+  const t = clamp(moisture, 0, 1);
+  if (t < 0.5) return lerp([0.55, 0.38, 0.18], [0.2, 0.55, 0.32], t / 0.5);
+  return lerp([0.2, 0.55, 0.32], [0.1, 0.28, 0.72], (t - 0.5) / 0.5);
+}
+
+function windColor(sample: PlanetSample): Rgb {
+  const magnitude = Math.hypot(sample.windX, sample.windY, sample.windZ);
+  if (magnitude < 1e-4) return [0.12, 0.12, 0.16];
+  return [
+    (sample.windX / magnitude) * 0.5 + 0.5,
+    (sample.windY / magnitude) * 0.5 + 0.5,
+    (sample.windZ / magnitude) * 0.5 + 0.5,
+  ];
+}
+
+function rainfallColor(rainfall: number): Rgb {
+  const t = clamp(rainfall / 0.35, 0, 1);
+  return lerp([0.08, 0.06, 0.08], [0.15, 0.75, 0.92], t);
+}
+
+function biomeColor(sample: PlanetSample): Rgb {
+  const primary = BIOMES[sample.biomeId] ?? BIOMES[0];
+  const secondary = BIOMES[sample.secondaryBiomeId] ?? primary;
+  const weight = sample.biomeWeight;
+  return lerp(secondary.color, primary.color, weight);
+}
+
+function materialColor(sample: PlanetSample): Rgb {
+  const index = sample.materialId;
+  return MATERIALS.find((material) => material.index === index)?.color ?? MATERIALS[0].color;
 }
 
 function slopeColor(slope: number): Rgb {
@@ -126,13 +273,35 @@ export function colorForChannel(
 ): Rgb {
   switch (channel) {
     case "terrain":
-      return terrainColor(params, sample);
+      return terrainColor(params, sample, slope);
     case "height":
       return heightColor(params, sample);
     case "slope":
       return slopeColor(slope);
     case "lod":
       return LOD_PALETTE[Math.abs(Math.trunc(lod)) % LOD_PALETTE.length] ?? LOD_PALETTE[0];
+    case "temperature":
+      return temperatureColor(sample.temperature);
+    case "moisture":
+      return moistureColor(sample.moisture);
+    case "wind":
+      return windColor(sample);
+    case "rainfall":
+      return rainfallColor(sample.rainfall);
+    case "biome":
+      return biomeColor(sample);
+    case "material":
+      return materialColor(sample);
+    case "plate":
+      return plateColor(sample.plateId);
+    case "boundary":
+      return boundaryColor(sample);
+    case "uplift":
+      return upliftColor(params, sample);
+    case "crust":
+      return crustColor(sample.crust);
+    case "hotspot":
+      return hotspotColor(sample);
     default: {
       const unknown: never = channel;
       throw new Error(`Unknown debug channel "${String(unknown)}"`);

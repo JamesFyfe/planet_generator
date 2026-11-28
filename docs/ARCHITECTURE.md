@@ -1,6 +1,6 @@
 # Architecture
 
-Current contracts for Planet Engine. Phase 2 adds the chunk quadtree, screen-space LOD selection, and chunk meshes with a floating origin. Phase 4 adds the renderer layers: sun, stars, atmosphere, clouds, and a chunk-attached ocean. Workers, the feature-layer interface, and the global bake are not contracts yet.
+Current contracts for Planet Engine. Phase 2 adds the chunk quadtree, screen-space LOD selection, chunk meshes with a floating origin, and a worker pool for chunk generation. The feature-layer interface and the global bake are not contracts yet.
 
 ## Layout
 
@@ -17,7 +17,7 @@ docs                ARCHITECTURE.md (this file) and PROGRESS.md (handoff notes).
 
 - `engine` must not import `renderer`, `apps`, React, three.js, or DOM APIs. It must run in Node and in Web Workers. ESLint enforces the import ban, and bans `Math.random` and `Date.now` inside `packages/engine`.
 - `renderer` must not import React or the explorer. It may import engine types only. `createPlanetMesh` and `createChunkMeshManager` upload buffers; they do not sample the planet.
-- `explorer` may import both packages. It owns UI state (zustand) and the leva panel. It calls `createPlanet`, `selectChunks`, and `planet.buildChunk`, and hands the typed arrays to the renderer.
+- `explorer` may import both packages. It owns UI state (zustand) and the leva panel. It calls `createPlanet` and `selectChunks`, and asks a worker pool for chunk meshes. The pool calls `planet.buildChunk` off the main thread and hands the typed arrays to the renderer.
 
 ## Determinism
 
@@ -25,7 +25,7 @@ Engine output is a pure function of `(params, seed, input)`.
 
 - `createPrng(seed)` is mulberry32. State is one uint32. `normalizeSeed` maps finite numbers into that uint32 space (`>>> 0`); non-finite seeds become `0`.
 - `simplex3`, `fbm`, `billow`, `ridgedMultifractal`, `domainWarp`, and `worley` all take that same seed. Permutation tables are cached per seed. The cache is a pure function of the seed, so call order does not change results.
-- `createPlanet(params).sample(dir)`, `buildPlanetMesh`, and `planet.buildChunk` use that noise. Tests lock identical output for identical inputs, including an inline snapshot of one sample. `selectChunks` is a pure function of the camera, radius, and screen parameters.
+- `createPlanet(params).sample(dir)`, `buildPlanetMesh`, and `planet.buildChunk` use that noise. Tests lock identical output for identical inputs, including an inline snapshot of one sample. `selectChunks` and `chunkLodScore` are pure functions of the camera, radius, and screen parameters.
 - `createPlanet` copies and freezes `params`, so later edits to the caller's object do not change the planet.
 
 ## Units
@@ -38,33 +38,38 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is the registry fields plus `version`. `version` is `PLANET_PARAMS_VERSION` (`3`) and is not a slider. Version moved from 1 to 2 when the terrain fields joined the object, and from 2 to 3 when atmosphere, clouds, and motion joined it. Terrain sampling does not read the phase 4 fields, so a change to them does not change a chunk. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`6`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
-The leva panel is generated from the registry (`controlsFromRegistry`). Do not hand-write a slider for a registered parameter. The debug-view dropdown is not a planet parameter; it is a view setting driven by `DEBUG_CHANNEL_REGISTRY`. Time scale is not a planet parameter either. It lives on the explorer store and is drawn by `TimeControl`, because putting it in `PlanetParams` would make the engine depend on time.
+The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
-| key                   | group      | range                         | default |
-| --------------------- | ---------- | ----------------------------- | ------- |
-| seed                  | World      | 0 – 1_000_000, step 1         | 1       |
-| radius                | World      | 5_000 – 500_000 m, step 1_000 | 50_000  |
-| noiseScale            | Noise      | 0.1 – 10, step 0.1            | 1       |
-| octaves               | Noise      | 1 – 8, step 1                 | 5       |
-| amplitude             | Noise      | 0 – 20_000 m, step 100        | 3_000   |
-| seaLevel              | Surface    | -10_000 – 10_000 m, step 100  | 0       |
-| atmosphereDensity     | Atmosphere | 0 – 4, step 0.05              | 1       |
-| atmosphereScaleHeight | Atmosphere | 100 – 30_000 m, step 50       | 2_000   |
-| atmosphereThickness   | Atmosphere | 0 – 80_000 m, step 100        | 8_000   |
-| rayleighR             | Atmosphere | 0 – 800, step 1               | 50      |
-| rayleighG             | Atmosphere | 0 – 800, step 1               | 110     |
-| rayleighB             | Atmosphere | 0 – 1_200, step 1             | 225     |
-| mieStrength           | Atmosphere | 0 – 200, step 0.5             | 20      |
-| cloudDensity          | Clouds     | 0 – 1, step 0.01              | 0.65    |
-| cloudCoverage         | Clouds     | 0 – 1, step 0.01              | 0.48    |
-| axialTilt             | Motion     | -90 – 90 °, step 0.1          | 23.4    |
-| rotationPeriod        | Motion     | 0.5 – 240 h, step 0.5         | 24      |
+| key               | group      | range                         | default |
+| ----------------- | ---------- | ----------------------------- | ------- |
+| seed              | World      | 0 – 1_000_000, step 1         | 1       |
+| radius            | World      | 5_000 – 500_000 m, step 1_000 | 50_000  |
+| continentScale    | Continents | 0.4 – 6, step 0.1             | 1.4     |
+| continentOctaves  | Continents | 1 – 6, step 1                 | 4       |
+| continentStrength | Continents | 0 – 1, step 0.01              | 0.55    |
+| coastBias         | Continents | -0.5 – 0.5, step 0.01         | 0.08    |
+| mountainScale     | Mountains  | 1 – 12, step 0.1              | 3.5     |
+| mountainOctaves   | Mountains  | 1 – 8, step 1                 | 5       |
+| mountainStrength  | Mountains  | 0 – 1, step 0.01              | 0.4     |
+| mountainLandBias  | Mountains  | 0 – 1, step 0.01              | 0.9     |
+| hillScale         | Hills      | 2 – 20, step 0.1              | 8       |
+| hillOctaves       | Hills      | 1 – 6, step 1                 | 3       |
+| hillStrength      | Hills      | 0 – 1, step 0.01              | 0.16    |
+| detailScale       | Detail     | 6 – 40, step 0.5              | 18      |
+| detailOctaves     | Detail     | 1 – 4, step 1                 | 2       |
+| detailStrength    | Detail     | 0 – 1, step 0.01              | 0.05    |
+| warpStrength      | Warp       | 0 – 0.75, step 0.01           | 0.18    |
+| warpScale         | Warp       | 0.4 – 6, step 0.1             | 1.1     |
+| amplitude         | Surface    | 0 – 20_000 m, step 100        | 4_000   |
+| seaLevel          | Surface    | -10_000 – 10_000 m, step 100  | 0       |
 
-`noiseScale` is the fBm frequency on the unit sphere. `octaves` is rounded to an integer before sampling because fBm requires a whole octave count. `amplitude` is the meter scale of the noise (about [-amplitude, amplitude]). `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
+Layer scales are frequencies on the unit sphere. Octave counts are rounded to integers before sampling. Strengths are weights: the signed shelf, the ridged mountains, the hills, and the detail are divided by the sum of the strengths and then multiplied by `amplitude`, so that detail stays about [-amplitude, amplitude]. The sampled height adds the tectonic shelf on top of that detail, so the full relief is the shelf, the boundary belts, and the detail. `coastBias` still slides the detail mask. `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
 
-Rayleigh and Mie slider values are coefficients in units of `1e-6 / m`. Density multiplies them. Density `0` or thickness `0` switches the atmosphere off, which is the airless body. The cloud deck is a separate layer: density `0` or coverage `0` hides it, including on an airless body that still has an atmosphere slider left at zero.
+Atmosphere, cloud, motion, tectonics, and climate keys live in the same registry. Rayleigh and Mie coefficients are stored in 1e-6 per meter. `atmosphereDensity` of 0 is an airless body. `rotationPeriod` is hours. Time itself is not a parameter: the explorer passes `timeSeconds` into the renderer. Tectonic sliders are plate count, continental fraction, activity, mountain height, rift depth, boundary warp, and hotspot count. Climate sliders are star distance, temperature offset, moisture, wind, and biome sharpness. Density and axial tilt are shared with the sky.
+
+`encodePlanetQuery` writes `v`, `seed`, and every other parameter that is not its default. `decodePlanetQuery` fills the rest from the registry and clamps. `planetParamsToJson` / `planetParamsFromJson` are the save and load format. Unknown keys, including the removed `noiseScale` and `octaves`, are ignored. `PLANET_PRESETS` is Earthlike, Highlands, and Archipelago. Applying a preset keeps the current seed.
 
 ## Noise
 
@@ -86,7 +91,7 @@ Fractal options are `octaves` (1–16, default 4), `lacunarity` (default 2), `ga
 `createPlanet(params)` returns a `Planet`. `Planet.sample(dir)` returns `{ height, seaRelativeHeight }`.
 
 - `dir` is a 3D direction. It is normalized before sampling, so the vector length does not matter. A zero vector throws.
-- Height is layered fBm at that unit direction, multiplied by `amplitude`. The sample never uses latitude/longitude, so there is no seam at the antimeridian and no pinch at the poles.
+- Height is the layered terrain field at that unit direction: domain warp, a continent mask, ridged mountains gated by that mask, hills, and fine detail. The sample never uses latitude/longitude, so there is no seam at the antimeridian and no pinch at the poles. Amplitude is applied once, as the meter scale of the normalized layer sum.
 - `Planet.buildChunk(request)` samples that same field. Temperature, moisture, and biome are not on the sample yet.
 
 ## Cube sphere
@@ -122,59 +127,33 @@ One quadtree per cube face. `ChunkRequest` is `{ face, lod, x, y }`. Face order 
 - `height`, `seaRelativeHeight`, `slope`: one value per vertex, including skirt vertices copied from the edge they hang from.
 - `indices`, `origin` (planet-centered meters, float64), and `boundingRadius`.
 
-Skirts are a ring of vertices pulled toward the planet center. Their depth scales with the chunk edge and with `amplitude * noiseScale`, and is capped at a quarter of the edge so a steep gradient cannot pull the skirt through the planet.
+Skirts are a ring of vertices pulled toward the planet center. Their depth scales with the chunk edge and with relief times a strength-weighted layer frequency (detail is down-weighted so its high frequency does not always hit the cap). Depth is capped at a quarter of the edge so a steep gradient cannot pull the skirt through the planet.
 
-`selectChunks` returns the leaves that should exist this frame, nearest camera first. A chunk splits while one grid step projects to more than `DEFAULT_PIXEL_ERROR` (4) pixels and the patch can meet the view cone (the tighter of the field of view and the horizon). Chunks entirely outside that cone stay coarse, so the cover is still complete and the budget is spent on the visible surface. Edge neighbors, including across cube faces, stay within `MAX_LOD_GAP` (1). The distance test uses the mean sphere of `radius`. `relief` is accepted and checked, and is not added to every bounding sphere: doing that forced a max-LOD disk the size of the amplitude.
+`selectChunks` returns the leaves that should exist this frame, nearest camera first. `selectChunkPlan` returns those leaves and the screen-error scores already computed for them. A chunk splits while one grid step projects to more than `DEFAULT_PIXEL_ERROR` (4) pixels and the patch can meet the view cone (the tighter of the field of view and the horizon). Chunks entirely outside that cone stay coarse, so the cover is still complete and the budget is spent on the visible surface. Edge neighbors, including across cube faces, stay within `MAX_LOD_GAP` (1). The distance test uses the mean sphere of `radius`. `relief` is accepted and checked, and is not added to every bounding sphere: doing that forced a max-LOD disk the size of the amplitude. `chunkLodScore` reports that same screen-space error and distance so the generator can rank a queue without a second definition of the split.
 
-Generation stays behind `ChunkMeshSource` in the renderer. The explorer's `createPlanetChunkSource` calls `buildChunk` on the main thread and returns the payload directly. A worker can return a `Promise` of the same payload; `createChunkMeshManager` already accepts either, and nothing else in the scene has to change.
+Generation stays behind `ChunkMeshSource`. `createPlanetChunkSource` keeps an LRU of payloads (1024) and a pool of module workers, one fewer than `navigator.hardwareConcurrency`, clamped to 1–4. Each worker is `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })`, wrapped with Comlink. The worker builds the chunk, colors it, and transfers the position, normal, color, index, sea-relative height, and slope buffers. The lit terrain material ignores vertex color: a shader mixes ocean, shore, land, and snow from sea-relative height, then replaces steep land with rock, and multiplies a triplanar placeholder texture. `sampleTriplanar` is the hook later phases can point at real materials. Debug channels stay unlit vertex colors. The mesh matrix is camera-relative. The shader adds `uCameraWorld` back before `sampleTriplanar`, so the grain stays on the planet and a shared edge still reconstructs the same point. The queue runs the largest screen error first and the closer patch when those errors match. `retain(selection, view)` drops queued jobs that left the selection; an in-flight job finishes and may fill the cache, but its promise rejects so the mesh is not uploaded. A params or debug-channel change clears the cache and cancels outstanding jobs.
 
-The manager keeps at most `buildsPerFrame` new meshes per call (default 32) unless fewer than eight are missing, so a view can fill in without building the whole selection in one frame. The first shell still appears together. Selection order is nearest first, so the foreground arrives before the hidden chunks. It drops meshes that leave the selection. A `cacheKey` change throws the set away. The explorer key is the debug channel plus the terrain fields only (`terrainCacheKey`), so an atmosphere, cloud, or motion edit does not rebuild chunks. Frustum and horizon tests set `mesh.visible`. The horizon occluder is `max(radius * 0.5, radius - relief)` so a mountain can still peek over the limb. Chunk vertices are not transformed by a large planet matrix: each mesh sits at `origin - camera`, both subtracted in float64, and the camera stays at the scene origin.
-
-## Rendering layers
-
-`createPlanetVisuals(parent)` owns everything that is not a terrain chunk. `createChunkMeshManager` still owns the chunks. The camera stays at the scene origin. Shells are placed at `-cameraWorld` and scaled to their radius, so a float32 matrix never stores a planet-centered position.
-
-Draw order is `renderOrder`, back to front:
-
-| order | layer      | what it is                                                           |
-| ----- | ---------- | -------------------------------------------------------------------- |
-| -20   | stars      | points on a spinning sphere, pinned to the far plane, depth test off |
-| 0     | terrain    | chunk meshes, lit by the sun directional and a dim ambient           |
-| 1     | water      | one mesh per wet chunk, parented to that chunk                       |
-| 2     | atmosphere | Rayleigh + Mie shell, or hidden when density or thickness is 0       |
-| 3     | clouds     | noise shell above the sea, hidden when density or coverage is 0      |
-
-The sun is a `DirectionalLight` aimed at the origin. Its direction comes from `sunDirection(tilt, period, timeSeconds)`. From inside the atmosphere the light color is the direct-beam transmittance, so sunrise and sunset redden the ground. From orbit the light stays white and the shell carries the limb. Stars use the same spin, so the sky and the sun move together. The planet mesh does not rotate.
-
-Time is a number on the frame, `PlanetVisualFrame.timeSeconds`. The explorer advances it by `delta * timeScale` and passes it in. The engine never reads it. `timeScale` is seconds of simulation per second of wall clock.
-
-### Atmosphere
-
-One `ShaderMaterial` on a sphere of the outer radius. The sphere is only the raster mask. The ray starts at the camera, so the same shader is valid from orbit and from the ground. Outside, the material is front-sided. Inside, it is back-sided. The view ray is marched; the sun path uses the Chapman air mass `sqrt(π R / 2H)` instead of a short second march, which is what keeps the horizon from staying blue and from banding. Output is dithered. Blend is `One / OneMinusSrcAlpha`, where alpha is one minus the mean transmittance, so the shell both adds scatter and dims the ground. Density `0` sets `mesh.visible = false` and the direct sun transmittance returns white.
-
-### Water
-
-Water is a `ChunkAttachment`, not a scene sphere. `buildWaterGeometry` projects the chunk's surface grid onto the sea sphere in that chunk's local frame (`seaPoint - origin`). The mesh is parented to the terrain chunk, so it inherits `origin - camera` and the shoreline stays in float32 range. A chunk that is entirely above sea level gets no mesh. Quads that touch any wet vertex are kept, and the fragment discards depth at or below zero, which is the shore fade. There is no skirt: equal-LOD edges already meet on the sphere, and a skirt tall enough to hide a whole-chunk sagitta reads as a grid through a transparent surface. Wave normals are faded by `fwidth` once a wave is smaller than a pixel, so the orbit view does not alias into rings.
-
-### Adding a layer
-
-1. Implement `PlanetLayer` (`name`, `update(state)`, `dispose`) for a shell, a sky, or a light. Implement `ChunkAttachment` (`name`, `create(payload)`, `dispose`) when the geometry has to share a terrain chunk's floating origin.
-2. Construct it in `createPlanetVisuals`. Append a scene layer to the `layers` array. Return a chunk attachment the way water does, and pass it to `createChunkMeshManager` as `attachments`.
-3. Read parameters and `timeSeconds` from `PlanetRenderState`. Do not read a clock. Do not import React. Set `renderOrder` so transparent layers stay back to front.
-4. A new registered parameter needs a `PLANET_PARAMS_VERSION` bump and a note in `docs/PROGRESS.md`. If the parameter must not rebuild terrain, leave it out of `terrainCacheKey`.
+The manager asks for up to 64 missing selected chunks per call, closest first, then uploads at most `buildsPerFrame` geometries per call (default 8). It does not drop a mesh the moment it leaves the selection. The draw set is the selected leaves that are ready, except a coarser ready ancestor stays up until every selected leaf under it is ready, and resident descendants stay up until a coarser selection is uploaded. The swap happens in one call, so the parent does not disappear while its children are still building. A `cacheKey` change throws the meshes and the payload cache away. Frustum and horizon tests set `mesh.visible`. The horizon occluder is `max(radius * 0.5, radius - relief)` so a mountain can still peek over the limb. Chunk vertices are not transformed by a large planet matrix: each mesh sits at `origin - camera`, both subtracted in float64, and the camera stays at the scene origin.
 
 ## Coordinates and precision
 
 Units are meters. The Phase 1 helper mesh is still planet-centered and divided by radius. Chunk vertices are chunk-local meters, and the explorer re-centers the scene on the camera every frame. Do not feed raw float32 world positions into planet-scale meshes.
+
+## Atmosphere, plates, and climate
+
+The renderer stacks stars, a directional sun, a Rayleigh/Mie atmosphere, and a cloud shell in `createPlanetVisuals`. The ocean is a chunk attachment so it shares the terrain mesh's floating origin. Density 0 drops the atmosphere and the clouds. The chunk cache key omits scattering, cloud, and rotation parameters so those sliders do not rebuild meshes.
+
+`createGlobalBake` fills a 512 cubemap per cube face from a domain-warped spherical Voronoi of plates. Height is the crust shelf plus boundary relief. Layered noise is added when a chunk or `sample` is built, so detail sliders do not rebake. The explorer bakes that cubemap in `bake.worker.ts` and adopts the buffers before `createPlanet`. Chunk workers bake the same fields in their own cache. Debug views: plates, boundaries, uplift, crust, hotspots.
+
+Mean climate is a separate 32-cubemap. Temperature uses latitude relative to axial tilt, lapse rate, star distance, and atmosphere density. Moisture advects with a three-cell wind over the tectonic height. Crust, boundary class, and hotspot intensity come from the plate bake. Biome rules and palettes are data in `packages/engine/src/data`. The lit shader blends those palettes with slope and altitude.
 
 ## Not a contract yet
 
 Do not invent these until the phase that needs them, and do not change them later without a note in `docs/PROGRESS.md`:
 
 - feature-layer interface
-- global bake and worker protocol
 
-The worker shape is fixed even though the pool is not: `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers, when they arrive, must be constructed as `new Worker(new URL("./x.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
+`ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 
 Collision must sample the engine height function. Rivers must come from the global bake.
 
@@ -202,5 +181,6 @@ Pushing `main` deploys to production. Do not push `main` directly. CI runs `pnpm
 - `pnpm lint` — eslint and prettier
 - `pnpm check` — typecheck, then lint, then test
 - `pnpm build` — typecheck packages and emit `apps/explorer/dist`
+- `pnpm perf` — build the explorer, then fly from orbit to the ground in headless Chromium and print average frame time, worst frame time, and the longest main-thread task
 
 TypeScript is strict in `tsconfig.base.json`. Vitest is configured in each package.

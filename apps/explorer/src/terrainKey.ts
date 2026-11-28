@@ -1,18 +1,27 @@
-import type { PlanetParams } from "@planet/engine";
+import { PLANET_PARAM_REGISTRY, type PlanetParams } from "@planet/engine";
 
 /**
- * Chunk meshes depend only on the height field and the debug channel.
- * Atmosphere, clouds, tilt, and rotation are drawn by the renderer and
- * must not throw the chunk set away.
+ * Drawn by the renderer. They must not throw the chunk set away.
+ * Density and tilt stay in the key because the climate field reads them.
  */
+const VISUAL_ONLY = new Set<string>([
+  "atmosphereScaleHeight",
+  "atmosphereThickness",
+  "rayleighR",
+  "rayleighG",
+  "rayleighB",
+  "mieStrength",
+  "cloudDensity",
+  "cloudCoverage",
+  "rotationPeriod",
+]);
+
+/** Chunk meshes depend on the height field and the debug channel. */
 export function terrainCacheKey(channel: string, params: PlanetParams): string {
-  return [
-    channel,
-    params.seed,
-    params.radius,
-    params.noiseScale,
-    params.octaves,
-    params.amplitude,
-    params.seaLevel,
-  ].join(":");
+  const parts = [channel];
+  for (const meta of PLANET_PARAM_REGISTRY) {
+    if (VISUAL_ONLY.has(meta.key)) continue;
+    parts.push(String(params[meta.key]));
+  }
+  return parts.join(":");
 }
