@@ -101,3 +101,15 @@ Screenshots at default params except the seed: `docs/screenshots/phase-3/seed-1-
 **Known issues.** Float32 error on the restored position is an ulp of the camera distance, well under the 90 m tile. The other phase 3 issues are unchanged.
 
 **Next.** Phase 4: atmosphere, water, and lighting.
+
+## 2026-11-28 — Phases 4, 5, and 6 merged onto the layered terrain
+
+**Changed.** Phases 4 and 5 were branched before the layered height field and the chunk workers, so they did not merge. The three phases now sit on current `main` together. `PlanetParams` is version 6.
+
+Atmosphere, stars, clouds, and a sea-level ocean share the floating origin. Time stays outside the engine. Plate fields are baked once per tectonic parameter set; continents and boundary belts are that shelf, and the layered noise remains the detail. Climate advection reads that height, and material class reads crust, boundary, and hotspot from the same bake instead of the continent-mask stand-in. The phase screenshots are in `docs/screenshots/phase-4`, `phase-5`, and `phase-6`.
+
+**Unfinished.** No rivers, weather, or feature stamps. The climate cubemap is still separate from the tectonic cubemap. Hotspots do not move height. The first chunk in each worker pays for its own plate bake.
+
+**Known issues.** A 512 bake is about a second locally and longer on a GitHub runner, so engine tests allow two minutes and a tectonic slider keeps the previous planet until the worker finishes. Climate samples can show a one-cell seam at a cube face. Forest is a thin windward band on the default tectonic shelves.
+
+**Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.

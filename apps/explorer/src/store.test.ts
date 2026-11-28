@@ -1,6 +1,6 @@
 import { PLANET_PARAMS_VERSION, defaultPlanetParams } from "@planet/engine";
 import { beforeEach, describe, expect, it } from "vitest";
-import { usePlanetStore } from "./store";
+import { DEFAULT_TIME_SCALE, usePlanetStore } from "./store";
 
 describe("planet store", () => {
   beforeEach(() => {
@@ -9,6 +9,7 @@ describe("planet store", () => {
 
   it("starts from the registry defaults", () => {
     expect(usePlanetStore.getState().params).toEqual(defaultPlanetParams());
+    expect(usePlanetStore.getState().timeScale).toBe(DEFAULT_TIME_SCALE);
   });
 
   it("writes a panel value into the store and clamps it", () => {

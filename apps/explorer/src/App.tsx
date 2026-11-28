@@ -5,6 +5,7 @@ import { DebugViewSelect } from "./DebugViewSelect";
 import { ParamsPanel } from "./ParamsPanel";
 import { PlanetScene } from "./PlanetScene";
 import { SettingsBar } from "./SettingsBar";
+import { TimeControl } from "./TimeControl";
 
 // The default number box is 38px, which clips to four digits. Seed goes to
 // 1_000_000 and radius to 500_000, so the box has to hold seven digits.
@@ -27,12 +28,13 @@ export function App() {
           dpr={[1, 2]}
           gl={{ preserveDrawingBuffer: true }}
         >
-          <color attach="background" args={["#0b1020"]} />
+          <color attach="background" args={["#000000"]} />
           <PlanetScene statsRef={statsRef} />
         </Canvas>
       </div>
       <Leva theme={panelTheme} titleBar={{ title: "Planet" }} />
       <ParamsPanel />
+      <TimeControl />
       <DebugViewSelect />
       <div className="chunk-stats">
         <pre ref={statsRef} data-testid="chunk-stats" />

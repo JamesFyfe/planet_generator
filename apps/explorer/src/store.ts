@@ -11,16 +11,27 @@ import {
 } from "@planet/engine";
 import { create } from "zustand";
 
+/** Sim-seconds per real second. Not a planet parameter: time must not enter the engine. */
+export const DEFAULT_TIME_SCALE = 60;
+export const MAX_TIME_SCALE = 20_000;
+
 interface PlanetState {
   params: PlanetParams;
   debugChannel: DebugChannelId;
+  timeScale: number;
   /** Bumped when params change from outside the slider panel, so leva rebuilds. */
   panelEpoch: number;
   setParam: (key: PlanetParamKey, value: number) => void;
   setDebugChannel: (channel: DebugChannelId) => void;
+  setTimeScale: (value: number) => void;
   replaceParams: (params: PlanetParams) => void;
   applyPreset: (id: string) => void;
   resetParams: () => void;
+}
+
+function clampTimeScale(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_TIME_SCALE;
+  return Math.min(MAX_TIME_SCALE, Math.max(0, value));
 }
 
 function initialParams(): PlanetParams {
@@ -39,6 +50,7 @@ function clampedParams(incoming: PlanetParams): PlanetParams {
 export const usePlanetStore = create<PlanetState>((set) => ({
   params: initialParams(),
   debugChannel: "terrain",
+  timeScale: DEFAULT_TIME_SCALE,
   panelEpoch: 0,
   setParam: (key, value) => {
     const next = clampPlanetParam(key, value);
@@ -51,6 +63,13 @@ export const usePlanetStore = create<PlanetState>((set) => ({
     set((state) => {
       if (state.debugChannel === channel) return state;
       return { debugChannel: channel };
+    });
+  },
+  setTimeScale: (value) => {
+    const next = clampTimeScale(value);
+    set((state) => {
+      if (state.timeScale === next) return state;
+      return { timeScale: next };
     });
   },
   replaceParams: (params) => {

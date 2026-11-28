@@ -8,8 +8,9 @@ import {
   Sphere,
   Vector3,
 } from "three";
-import type { Frustum, Group, PerspectiveCamera } from "three";
+import type { Frustum, Group, Object3D, PerspectiveCamera } from "three";
 import { chunkCovers, chunkMeshKey, chunksToDisplay } from "./chunkCoverage";
+import type { ChunkAttachment } from "./layers/types";
 import { cameraFrustum, horizonOccluder, isBeyondHorizon } from "./culling";
 import { createTerrainMaterial } from "./terrainMaterial";
 
@@ -33,6 +34,16 @@ export interface ChunkMeshPayload {
   lit: boolean;
   /** Time spent inside the generator, milliseconds. */
   generateMs: number;
+  /** Primary biome index. */
+  biomeId?: Float32Array;
+  biomeSecondary?: Float32Array;
+  /** Weight of the primary biome. The remainder is the secondary. */
+  biomeWeight?: Float32Array;
+  materialId?: Float32Array;
+  /** Surface grid edge length, including the shared border. Water ignores skirts. */
+  gridSize?: number;
+  planetRadius?: number;
+  seaLevel?: number;
 }
 
 export interface ChunkMeshSource {
@@ -68,6 +79,7 @@ interface Resident {
   mesh: Mesh;
   origin: Vec3;
   boundingRadius: number;
+  extras: { attachment: ChunkAttachment; object: Object3D }[];
 }
 
 /**
@@ -95,9 +107,17 @@ function isPromise(
 export function createChunkMeshManager(
   parent: Group,
   source: ChunkMeshSource,
-  options?: { buildsPerFrame?: number },
+  options?: {
+    buildsPerFrame?: number;
+    attachments?: readonly ChunkAttachment[];
+    biomePalette?: Uint8Array;
+    materialPalette?: Uint8Array;
+    biomeCount?: number;
+    materialCount?: number;
+  },
 ): ChunkMeshManager {
   const buildsPerFrame = options?.buildsPerFrame ?? DEFAULT_BUILDS_PER_FRAME;
+  const attachments = options?.attachments ?? [];
   const resident = new Map<string, Resident>();
   const ready = new Map<string, ChunkMeshPayload>();
   const pending = new Set<string>();
@@ -109,7 +129,16 @@ export function createChunkMeshManager(
     metalness: 0,
   });
   const unlitMaterial = new MeshBasicMaterial({ vertexColors: true });
-  const terrain = createTerrainMaterial();
+  const terrain = createTerrainMaterial(
+    options?.biomePalette && options.materialPalette
+      ? {
+          biomeRgba: options.biomePalette,
+          biomeCount: options.biomeCount ?? 1,
+          materialRgba: options.materialPalette,
+          materialCount: options.materialCount ?? 1,
+        }
+      : undefined,
+  );
   let generation = 0;
   let cacheKey = "";
   let frame: ChunkMeshFrame | null = null;
@@ -133,13 +162,17 @@ export function createChunkMeshManager(
     };
   }
 
-  function disposeMesh(mesh: Mesh): void {
-    mesh.removeFromParent();
-    mesh.geometry.dispose();
+  function disposeMesh(entry: Resident): void {
+    for (const extra of entry.extras) {
+      extra.object.removeFromParent();
+      extra.attachment.dispose(extra.object);
+    }
+    entry.mesh.removeFromParent();
+    entry.mesh.geometry.dispose();
   }
 
   function clearResidents(): void {
-    for (const entry of resident.values()) disposeMesh(entry.mesh);
+    for (const entry of resident.values()) disposeMesh(entry);
     resident.clear();
     ready.clear();
     pending.clear();
@@ -194,6 +227,23 @@ export function createChunkMeshManager(
     if (payload.seaRelativeHeight) {
       geometry.setAttribute("seaHeight", new BufferAttribute(payload.seaRelativeHeight, 1));
     }
+    const vertexCount = payload.positions.length / 3;
+    geometry.setAttribute(
+      "biomeId",
+      new BufferAttribute(payload.biomeId ?? new Float32Array(vertexCount), 1),
+    );
+    geometry.setAttribute(
+      "biomeSecondary",
+      new BufferAttribute(payload.biomeSecondary ?? new Float32Array(vertexCount), 1),
+    );
+    geometry.setAttribute(
+      "biomeWeight",
+      new BufferAttribute(payload.biomeWeight ?? new Float32Array(vertexCount).fill(1), 1),
+    );
+    geometry.setAttribute(
+      "materialId",
+      new BufferAttribute(payload.materialId ?? new Float32Array(vertexCount), 1),
+    );
     const mesh = new Mesh(
       geometry,
       shaded ? terrain.material : payload.lit ? litMaterial : unlitMaterial,
@@ -201,6 +251,13 @@ export function createChunkMeshManager(
     mesh.name = `chunk:${key}`;
     mesh.frustumCulled = false;
     mesh.visible = false;
+    const extras: Resident["extras"] = [];
+    for (const attachment of attachments) {
+      const object = attachment.create(payload);
+      if (!object) continue;
+      mesh.add(object);
+      extras.push({ attachment, object });
+    }
     parent.add(mesh);
     resident.set(key, {
       key,
@@ -208,6 +265,7 @@ export function createChunkMeshManager(
       mesh,
       origin: payload.origin,
       boundingRadius: payload.boundingRadius,
+      extras,
     });
     lastGenerateMs = payload.generateMs;
     totalGenerateMs += payload.generateMs;
@@ -288,7 +346,7 @@ export function createChunkMeshManager(
       const frustum = frame ? cameraFrustum(frame.camera) : null;
       for (const [key, entry] of resident) {
         if (!keep.has(key)) {
-          disposeMesh(entry.mesh);
+          disposeMesh(entry);
           resident.delete(key);
           continue;
         }
@@ -307,6 +365,8 @@ export function createChunkMeshManager(
       unlitMaterial.dispose();
       terrain.material.dispose();
       terrain.texture.dispose();
+      terrain.biomeTexture.dispose();
+      terrain.materialTexture.dispose();
       frame = null;
     },
   };

@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`3`) and is not a slider. Version moved from 2 to 3 when the single fBm layer (`noiseScale`, `octaves`) was replaced by the layered terrain field. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`6`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -65,7 +65,9 @@ The leva panel is generated from the registry (`controlsFromRegistry`), one fold
 | amplitude         | Surface    | 0 – 20_000 m, step 100        | 4_000   |
 | seaLevel          | Surface    | -10_000 – 10_000 m, step 100  | 0       |
 
-Layer scales are frequencies on the unit sphere. Octave counts are rounded to integers before sampling. Strengths are weights: the signed shelf, the ridged mountains, the hills, and the detail are divided by the sum of the strengths and then multiplied by `amplitude`, so height stays about [-amplitude, amplitude]. `coastBias` slides the continent mask; higher values flood more of the sphere. `mountainLandBias` keeps ridges inland when it is near 1. `warpStrength` is the domain-warp offset in unit-sphere coordinates; zero leaves the sample direction unchanged, and the warped point is projected back onto the sphere so the warp does not also rescale every frequency. `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
+Layer scales are frequencies on the unit sphere. Octave counts are rounded to integers before sampling. Strengths are weights: the signed shelf, the ridged mountains, the hills, and the detail are divided by the sum of the strengths and then multiplied by `amplitude`, so that detail stays about [-amplitude, amplitude]. The sampled height adds the tectonic shelf on top of that detail, so the full relief is the shelf, the boundary belts, and the detail. `coastBias` still slides the detail mask. `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
+
+Atmosphere, cloud, motion, tectonics, and climate keys live in the same registry. Rayleigh and Mie coefficients are stored in 1e-6 per meter. `atmosphereDensity` of 0 is an airless body. `rotationPeriod` is hours. Time itself is not a parameter: the explorer passes `timeSeconds` into the renderer. Tectonic sliders are plate count, continental fraction, activity, mountain height, rift depth, boundary warp, and hotspot count. Climate sliders are star distance, temperature offset, moisture, wind, and biome sharpness. Density and axial tilt are shared with the sky.
 
 `encodePlanetQuery` writes `v`, `seed`, and every other parameter that is not its default. `decodePlanetQuery` fills the rest from the registry and clamps. `planetParamsToJson` / `planetParamsFromJson` are the save and load format. Unknown keys, including the removed `noiseScale` and `octaves`, are ignored. `PLANET_PRESETS` is Earthlike, Highlands, and Archipelago. Applying a preset keeps the current seed.
 
@@ -137,12 +139,19 @@ The manager asks for up to 64 missing selected chunks per call, closest first, t
 
 Units are meters. The Phase 1 helper mesh is still planet-centered and divided by radius. Chunk vertices are chunk-local meters, and the explorer re-centers the scene on the camera every frame. Do not feed raw float32 world positions into planet-scale meshes.
 
+## Atmosphere, plates, and climate
+
+The renderer stacks stars, a directional sun, a Rayleigh/Mie atmosphere, and a cloud shell in `createPlanetVisuals`. The ocean is a chunk attachment so it shares the terrain mesh's floating origin. Density 0 drops the atmosphere and the clouds. The chunk cache key omits scattering, cloud, and rotation parameters so those sliders do not rebuild meshes.
+
+`createGlobalBake` fills a 512 cubemap per cube face from a domain-warped spherical Voronoi of plates. Height is the crust shelf plus boundary relief. Layered noise is added when a chunk or `sample` is built, so detail sliders do not rebake. The explorer bakes that cubemap in `bake.worker.ts` and adopts the buffers before `createPlanet`. Chunk workers bake the same fields in their own cache. Debug views: plates, boundaries, uplift, crust, hotspots.
+
+Mean climate is a separate 32-cubemap. Temperature uses latitude relative to axial tilt, lapse rate, star distance, and atmosphere density. Moisture advects with a three-cell wind over the tectonic height. Crust, boundary class, and hotspot intensity come from the plate bake. Biome rules and palettes are data in `packages/engine/src/data`. The lit shader blends those palettes with slope and altitude.
+
 ## Not a contract yet
 
 Do not invent these until the phase that needs them, and do not change them later without a note in `docs/PROGRESS.md`:
 
 - feature-layer interface
-- global bake and worker protocol
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 
