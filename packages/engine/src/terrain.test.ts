@@ -6,6 +6,7 @@ import {
   createPlanet,
   defaultPlanetParams,
   matchingPlanetPreset,
+  terrainRelief,
   type PlanetParams,
 } from "./index";
 import type { Vec3 } from "./noise/domainWarp";
@@ -52,11 +53,12 @@ describe("layered terrain", () => {
     }
   });
 
-  it("stays inside the relief and is flat when every layer is off", () => {
+  it("stays inside the relief and drops the detail when every layer is off", () => {
     const params = defaultPlanetParams();
+    const limit = terrainRelief(params) + 1;
     for (const height of heights(params)) {
-      expect(height).toBeGreaterThanOrEqual(-params.amplitude);
-      expect(height).toBeLessThanOrEqual(params.amplitude);
+      expect(height).toBeGreaterThanOrEqual(-limit);
+      expect(height).toBeLessThanOrEqual(limit);
     }
     const silent = heights({
       ...params,
@@ -65,7 +67,7 @@ describe("layered terrain", () => {
       hillStrength: 0,
       detailStrength: 0,
     });
-    expect(silent).toEqual([0, 0, 0, 0, 0]);
+    expect(silent).toEqual(heights({ ...params, amplitude: 0 }));
   });
 
   it("keeps both ocean and land at the default settings", () => {

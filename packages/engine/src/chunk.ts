@@ -1,9 +1,11 @@
-import { sampleClimate } from "./climate/bake";
 import { CUBE_FACE_COUNT, cubeFacePoint, spherifyCube } from "./cubeSphere";
 import type { CubeFaceIndex } from "./cubeSphere";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
-import { terrainHeight, terrainSkirtFrequency } from "./terrain";
+import { sampleClimate } from "./climate/bake";
+import { sampleDirection } from "./sample";
+import { terrainSkirtFrequency } from "./terrain";
+import { tectonicReliefMeters } from "./tectonics/fields";
 import { cross, dot, length, normalize, scale, sub } from "./vec3";
 
 /**
@@ -123,7 +125,8 @@ function readVec3(buffer: Float64Array, index: number): Vec3 {
  */
 function skirtDepth(params: PlanetParams, edgeLength: number): number {
   const gradient =
-    Math.abs(params.amplitude) * terrainSkirtFrequency(params) * (edgeLength / params.radius);
+    (Math.abs(params.amplitude) * terrainSkirtFrequency(params) + tectonicReliefMeters(params)) *
+    (edgeLength / params.radius);
   const depth = Math.max(edgeLength * 0.025, gradient * 2);
   return Math.min(depth, edgeLength * 0.25);
 }
@@ -220,12 +223,12 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
     for (let i = 0; i < grid; i++) {
       const u = u0 + ((u1 - u0) * i) / (grid - 1);
       const direction = spherifyCube(cubeFacePoint(request.face, u, v));
-      const relief = terrainHeight(params, direction);
-      const radial = Math.max(params.radius + relief, params.radius * 1e-4);
+      const sample = sampleDirection(params, direction);
+      const radial = Math.max(params.radius + sample.height, params.radius * 1e-4);
       const index = surfaceVertex(i, j);
       directions[index] = direction;
-      height[index] = relief;
-      seaRelativeHeight[index] = relief - params.seaLevel;
+      height[index] = sample.height;
+      seaRelativeHeight[index] = sample.seaRelativeHeight;
       writeVec3(world, index, scale(direction, radial));
     }
   }
@@ -369,4 +372,41 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
 
 function angleBetween(a: Vec3, b: Vec3): number {
   return Math.acos(Math.min(1, Math.max(-1, dot(a, b))));
+}
+
+/** Unit direction of a chunk vertex, including skirt vertices copied from their edge. */
+export function chunkVertexDirection(request: ChunkRequest, index: number): Vec3 {
+  const grid = CHUNK_GRID_SIZE;
+  const surfaceCount = grid * grid;
+  const vertexCount = surfaceCount + grid * 4;
+  if (!Number.isInteger(index) || index < 0 || index >= vertexCount) {
+    throw new Error(`chunk vertex ${index} is outside 0..${vertexCount - 1}`);
+  }
+  let i: number;
+  let j: number;
+  if (index < surfaceCount) {
+    i = index % grid;
+    j = Math.floor(index / grid);
+  } else {
+    const alongEdge = index - surfaceCount;
+    const edge = Math.floor(alongEdge / grid);
+    const along = alongEdge - edge * grid;
+    if (edge === 0) {
+      i = 0;
+      j = along;
+    } else if (edge === 1) {
+      i = grid - 1;
+      j = along;
+    } else if (edge === 2) {
+      i = along;
+      j = 0;
+    } else {
+      i = along;
+      j = grid - 1;
+    }
+  }
+  const { u0, u1, v0, v1 } = chunkPatch(request);
+  const u = u0 + ((u1 - u0) * i) / (grid - 1);
+  const v = v0 + ((v1 - v0) * j) / (grid - 1);
+  return spherifyCube(cubeFacePoint(request.face, u, v));
 }

@@ -1,4 +1,4 @@
-export const PLANET_PARAMS_VERSION = 4;
+export const PLANET_PARAMS_VERSION = 6;
 
 export interface ParamMeta {
   key: string;
@@ -18,8 +18,13 @@ export interface ParamMeta {
  *
  * Version 3 replaces the single noise layer (`noiseScale`, `octaves`) with
  * one scale, octave count, and strength per terrain layer.
- * Version 4 adds the climate sliders. Star distance is relative to the
- * default insolation (1). Tilt is degrees. Temperatures elsewhere are °C.
+ * Version 4 adds atmosphere, cloud, and motion fields. Rayleigh and Mie values
+ * are coefficients in 1e-6 per meter. Density scales them in the renderer.
+ * Zero density is an airless body.
+ * Version 5 adds the tectonic bake. Continents and boundary belts come from
+ * that bake; the layered noise stays as detail on top of the shelf.
+ * Version 6 adds climate. Density and axial tilt are shared with the
+ * atmosphere: they change both the sky and the biome field.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -207,26 +212,170 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Density",
     min: 0,
     max: 4,
-    step: 0.05,
     default: 1,
+    step: 0.05,
     group: "Atmosphere",
+  },
+  {
+    key: "atmosphereScaleHeight",
+    label: "Scale height (m)",
+    min: 100,
+    max: 30_000,
+    default: 2_000,
+    step: 50,
+    group: "Atmosphere",
+  },
+  {
+    key: "atmosphereThickness",
+    label: "Thickness (m)",
+    min: 0,
+    max: 80_000,
+    default: 8_000,
+    step: 100,
+    group: "Atmosphere",
+  },
+  {
+    key: "rayleighR",
+    label: "Rayleigh R",
+    min: 0,
+    max: 800,
+    default: 50,
+    step: 1,
+    group: "Atmosphere",
+  },
+  {
+    key: "rayleighG",
+    label: "Rayleigh G",
+    min: 0,
+    max: 800,
+    default: 110,
+    step: 1,
+    group: "Atmosphere",
+  },
+  {
+    key: "rayleighB",
+    label: "Rayleigh B",
+    min: 0,
+    max: 1_200,
+    default: 225,
+    step: 1,
+    group: "Atmosphere",
+  },
+  {
+    key: "mieStrength",
+    label: "Mie strength",
+    min: 0,
+    max: 200,
+    default: 20,
+    step: 1,
+    group: "Atmosphere",
+  },
+  {
+    key: "cloudDensity",
+    label: "Cloud density",
+    min: 0,
+    max: 1,
+    default: 0.65,
+    step: 0.01,
+    group: "Clouds",
+  },
+  {
+    key: "cloudCoverage",
+    label: "Coverage",
+    min: 0,
+    max: 1,
+    default: 0.48,
+    step: 0.01,
+    group: "Clouds",
   },
   {
     key: "axialTilt",
     label: "Axial tilt (°)",
     min: -90,
     max: 90,
-    step: 0.1,
     default: 23.4,
+    step: 0.1,
     group: "Motion",
+  },
+  {
+    key: "rotationPeriod",
+    label: "Rotation (h)",
+    min: 0.5,
+    max: 240,
+    default: 24,
+    step: 0.5,
+    group: "Motion",
+  },
+  {
+    key: "plateCount",
+    label: "Plate count",
+    min: 2,
+    max: 40,
+    default: 12,
+    step: 1,
+    group: "Tectonics",
+  },
+  {
+    key: "continentalFraction",
+    label: "Continental fraction",
+    min: 0,
+    max: 1,
+    default: 0.35,
+    step: 0.01,
+    group: "Tectonics",
+  },
+  {
+    key: "tectonicActivity",
+    label: "Tectonic activity",
+    min: 0,
+    max: 2,
+    default: 1,
+    step: 0.05,
+    group: "Tectonics",
+  },
+  {
+    key: "mountainHeight",
+    label: "Mountain height (m)",
+    min: 0,
+    max: 12_000,
+    default: 6_000,
+    step: 100,
+    group: "Tectonics",
+  },
+  {
+    key: "riftDepth",
+    label: "Rift depth (m)",
+    min: 0,
+    max: 8_000,
+    default: 2_500,
+    step: 100,
+    group: "Tectonics",
+  },
+  {
+    key: "boundaryWarp",
+    label: "Boundary warp",
+    min: 0,
+    max: 0.75,
+    default: 0.3,
+    step: 0.01,
+    group: "Tectonics",
+  },
+  {
+    key: "hotspotCount",
+    label: "Hotspot count",
+    min: 0,
+    max: 24,
+    default: 5,
+    step: 1,
+    group: "Tectonics",
   },
   {
     key: "starDistance",
     label: "Star distance",
     min: 0.4,
     max: 2.5,
-    step: 0.01,
     default: 1,
+    step: 0.01,
     group: "Climate",
   },
   {
@@ -234,8 +383,8 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Temperature offset (°C)",
     min: -40,
     max: 40,
-    step: 1,
     default: 0,
+    step: 1,
     group: "Climate",
   },
   {
@@ -243,8 +392,8 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Moisture",
     min: 0,
     max: 2,
-    step: 0.01,
     default: 1,
+    step: 0.01,
     group: "Climate",
   },
   {
@@ -252,8 +401,8 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Wind",
     min: 0,
     max: 2,
-    step: 0.01,
     default: 1,
+    step: 0.01,
     group: "Climate",
   },
   {
@@ -261,8 +410,8 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Biome sharpness",
     min: 0.25,
     max: 8,
-    step: 0.05,
     default: 2,
+    step: 0.05,
     group: "Climate",
   },
 ] as const satisfies readonly ParamMeta[];

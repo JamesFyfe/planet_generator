@@ -26,7 +26,9 @@ describe("controlsFromRegistry", () => {
       "Warp",
       "Surface",
       "Atmosphere",
+      "Clouds",
       "Motion",
+      "Tectonics",
       "Climate",
     ]);
   });

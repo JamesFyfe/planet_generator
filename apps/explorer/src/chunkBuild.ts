@@ -1,4 +1,4 @@
-import { colorChunk, createPlanet, debugChannelMeta } from "@planet/engine";
+import { CHUNK_GRID_SIZE, colorChunk, createPlanet, debugChannelMeta } from "@planet/engine";
 import type { ChunkRequest, DebugChannelId, PlanetParams } from "@planet/engine";
 import type { ChunkMeshPayload } from "@planet/renderer";
 
@@ -27,6 +27,9 @@ export function buildChunkPayload(
     biomeSecondary: data.biomeSecondary,
     biomeWeight: data.biomeWeight,
     materialId: data.materialId,
+    gridSize: CHUNK_GRID_SIZE,
+    planetRadius: planet.params.radius,
+    seaLevel: planet.params.seaLevel,
     origin: data.origin,
     boundingRadius: data.boundingRadius,
     lit: debugChannelMeta(channel).lit,

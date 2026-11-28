@@ -8,8 +8,9 @@ import {
   Sphere,
   Vector3,
 } from "three";
-import type { Frustum, Group, PerspectiveCamera } from "three";
+import type { Frustum, Group, Object3D, PerspectiveCamera } from "three";
 import { chunkCovers, chunkMeshKey, chunksToDisplay } from "./chunkCoverage";
+import type { ChunkAttachment } from "./layers/types";
 import { cameraFrustum, horizonOccluder, isBeyondHorizon } from "./culling";
 import { createTerrainMaterial } from "./terrainMaterial";
 
@@ -27,18 +28,22 @@ export interface ChunkMeshPayload {
   seaRelativeHeight?: Float32Array;
   /** Slope in radians. One value per vertex. */
   slope?: Float32Array;
-  /** Primary biome index. */
-  biomeId?: Float32Array;
-  biomeSecondary?: Float32Array;
-  /** Weight of the primary biome. The remainder is the secondary. */
-  biomeWeight?: Float32Array;
-  materialId?: Float32Array;
   /** Planet-centered origin, meters. */
   origin: Vec3;
   boundingRadius: number;
   lit: boolean;
   /** Time spent inside the generator, milliseconds. */
   generateMs: number;
+  /** Primary biome index. */
+  biomeId?: Float32Array;
+  biomeSecondary?: Float32Array;
+  /** Weight of the primary biome. The remainder is the secondary. */
+  biomeWeight?: Float32Array;
+  materialId?: Float32Array;
+  /** Surface grid edge length, including the shared border. Water ignores skirts. */
+  gridSize?: number;
+  planetRadius?: number;
+  seaLevel?: number;
 }
 
 export interface ChunkMeshSource {
@@ -74,6 +79,7 @@ interface Resident {
   mesh: Mesh;
   origin: Vec3;
   boundingRadius: number;
+  extras: { attachment: ChunkAttachment; object: Object3D }[];
 }
 
 /**
@@ -103,6 +109,7 @@ export function createChunkMeshManager(
   source: ChunkMeshSource,
   options?: {
     buildsPerFrame?: number;
+    attachments?: readonly ChunkAttachment[];
     biomePalette?: Uint8Array;
     materialPalette?: Uint8Array;
     biomeCount?: number;
@@ -110,6 +117,7 @@ export function createChunkMeshManager(
   },
 ): ChunkMeshManager {
   const buildsPerFrame = options?.buildsPerFrame ?? DEFAULT_BUILDS_PER_FRAME;
+  const attachments = options?.attachments ?? [];
   const resident = new Map<string, Resident>();
   const ready = new Map<string, ChunkMeshPayload>();
   const pending = new Set<string>();
@@ -154,13 +162,17 @@ export function createChunkMeshManager(
     };
   }
 
-  function disposeMesh(mesh: Mesh): void {
-    mesh.removeFromParent();
-    mesh.geometry.dispose();
+  function disposeMesh(entry: Resident): void {
+    for (const extra of entry.extras) {
+      extra.object.removeFromParent();
+      extra.attachment.dispose(extra.object);
+    }
+    entry.mesh.removeFromParent();
+    entry.mesh.geometry.dispose();
   }
 
   function clearResidents(): void {
-    for (const entry of resident.values()) disposeMesh(entry.mesh);
+    for (const entry of resident.values()) disposeMesh(entry);
     resident.clear();
     ready.clear();
     pending.clear();
@@ -239,6 +251,13 @@ export function createChunkMeshManager(
     mesh.name = `chunk:${key}`;
     mesh.frustumCulled = false;
     mesh.visible = false;
+    const extras: Resident["extras"] = [];
+    for (const attachment of attachments) {
+      const object = attachment.create(payload);
+      if (!object) continue;
+      mesh.add(object);
+      extras.push({ attachment, object });
+    }
     parent.add(mesh);
     resident.set(key, {
       key,
@@ -246,6 +265,7 @@ export function createChunkMeshManager(
       mesh,
       origin: payload.origin,
       boundingRadius: payload.boundingRadius,
+      extras,
     });
     lastGenerateMs = payload.generateMs;
     totalGenerateMs += payload.generateMs;
@@ -326,7 +346,7 @@ export function createChunkMeshManager(
       const frustum = frame ? cameraFrustum(frame.camera) : null;
       for (const [key, entry] of resident) {
         if (!keep.has(key)) {
-          disposeMesh(entry.mesh);
+          disposeMesh(entry);
           resident.delete(key);
           continue;
         }

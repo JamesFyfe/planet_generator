@@ -1,7 +1,8 @@
 import type { Vec3 } from "../noise/domainWarp";
 import { PLANET_PARAM_REGISTRY, type PlanetParams } from "../params";
 import { shoreWidthMeters } from "../shore";
-import { terrainField } from "../terrain";
+import { terrainHeight } from "../terrain";
+import { getGlobalBake } from "../tectonics/bake";
 import { clamp, dot, smoothstep } from "../vec3";
 import { classifyBiome } from "./classify";
 import {
@@ -16,7 +17,7 @@ import {
 } from "./grid";
 import { materialIndexFromPlate, type PlateSample } from "./material";
 import { advectMoisture, type AdvectCell } from "./moisture";
-import { samplePlate } from "./plates";
+import { plateFromBake } from "./plates";
 import { seaLevelTemperatureC, surfaceTemperatureC } from "./temperature";
 import { prevailingWind } from "./wind";
 
@@ -147,15 +148,16 @@ function buildClimateBake(params: PlanetParams): ClimateBake {
   const directions: Vec3[] = new Array(count);
   const ocean = new Uint8Array(count);
 
+  const plates = getGlobalBake(params);
   for (let index = 0; index < count; index++) {
     const direction = climateCellDirection(index, resolution);
     directions[index] = direction;
-    const field = terrainField(params, direction);
-    const height = field.height - params.seaLevel;
+    const tectonic = plates.sample(direction);
+    const height = tectonic.height + terrainHeight(params, direction) - params.seaLevel;
     seaRelativeHeight[index] = height;
     ocean[index] = height < 0 ? 1 : 0;
     seaLevelTemperature[index] = seaLevelTemperatureC(params, direction);
-    const plate = samplePlate(params, direction, field.mask);
+    const plate = plateFromBake(tectonic);
     crust[index] = plate.crust;
     boundary[index] = plate.boundary;
     volcanic[index] = plate.volcanic;

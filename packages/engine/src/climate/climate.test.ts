@@ -302,7 +302,9 @@ describe("climate bake", () => {
       (counts.get("wetland") ?? 0);
     expect(ice, JSON.stringify([...counts.entries()])).toBeGreaterThan(20);
     expect(dry, JSON.stringify([...counts.entries()])).toBeGreaterThan(20);
-    expect(lush, JSON.stringify([...counts.entries()])).toBeGreaterThan(20);
+    // Tectonic shelves are higher and drier than the old noise mask, so forest
+    // is a thin windward band rather than a large share of the land cells.
+    expect(lush, JSON.stringify([...counts.entries()])).toBeGreaterThan(8);
   });
 
   it("crosses cube-face edges without a cell pointing at itself", () => {
