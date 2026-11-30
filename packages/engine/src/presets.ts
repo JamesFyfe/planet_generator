@@ -27,7 +27,9 @@ function presetValues(overrides: Partial<PlanetPresetValues> = {}): PlanetPreset
  * Continents come from the plate bake, so a preset that only retunes the
  * noise leaves the coastline where it was. The airless moon turns detail
  * noise off so the crater stamps are the relief. The lava world does the
- * same so the cones and flows are the relief.
+ * same so the cones and flows are the relief. Canyonlands dries the climate
+ * and cuts long scars into the plateaus; count 0 on the other presets leaves
+ * those worlds uncut.
  */
 export const PLANET_PRESETS = [
   {
@@ -158,6 +160,41 @@ export const PLANET_PRESETS = [
       volcanoMaxHeight: 5_200,
       calderaChance: 0.42,
       lavaFlowLength: 26_000,
+    }),
+  },
+  {
+    id: "canyons",
+    label: "Canyonlands",
+    summary: "Dry plateaus cut by long erosional scars and rift valleys.",
+    values: presetValues({
+      amplitude: 4_500,
+      seaLevel: -400,
+      continentStrength: 0.4,
+      mountainStrength: 0.22,
+      hillStrength: 0.16,
+      detailStrength: 0.14,
+      warpStrength: 0.2,
+      plateCount: 10,
+      continentalFraction: 0.72,
+      tectonicActivity: 1.15,
+      mountainHeight: 280,
+      riftDepth: 520,
+      boundaryWarp: 0.4,
+      atmosphereDensity: 0.85,
+      cloudDensity: 0.2,
+      cloudCoverage: 0.18,
+      axialTilt: 12,
+      temperatureOffset: 8,
+      globalMoisture: 0.2,
+      windStrength: 0.85,
+      craterDensity: 0,
+      volcanoDensity: 0,
+      canyonCount: 16,
+      canyonMaxLength: 180_000,
+      canyonDepth: 1_500,
+      canyonWidth: 6_500,
+      canyonWallSteepness: 0.78,
+      canyonMeander: 0.52,
     }),
   },
 ] as const satisfies readonly PlanetPreset[];

@@ -1,4 +1,4 @@
-export const PLANET_PARAMS_VERSION = 8;
+export const PLANET_PARAMS_VERSION = 9;
 
 export interface ParamMeta {
   key: string;
@@ -31,6 +31,8 @@ export interface ParamMeta {
  * Version 8 adds volcanoes. Density 0 leaves the height field unchanged.
  * Hotspot chains use the existing tectonic hotspot count, so the hotspot
  * field and the chains stay one list. Heights are meters.
+ * Version 9 adds canyons. Count 0 leaves the height field unchanged.
+ * Length, depth, and width are meters. The floor of a cut is sea level.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -518,6 +520,60 @@ export const PLANET_PARAM_REGISTRY = [
     default: 14_000,
     step: 500,
     group: "Volcanoes",
+  },
+  {
+    key: "canyonCount",
+    label: "Count",
+    min: 0,
+    max: 40,
+    default: 0,
+    step: 1,
+    group: "Canyons",
+  },
+  {
+    key: "canyonMaxLength",
+    label: "Maximum length (m)",
+    min: 8_000,
+    max: 500_000,
+    default: 140_000,
+    step: 1_000,
+    group: "Canyons",
+  },
+  {
+    key: "canyonDepth",
+    label: "Depth (m)",
+    min: 50,
+    max: 6_000,
+    default: 800,
+    step: 10,
+    group: "Canyons",
+  },
+  {
+    key: "canyonWidth",
+    label: "Width (m)",
+    min: 400,
+    max: 30_000,
+    default: 4_800,
+    step: 100,
+    group: "Canyons",
+  },
+  {
+    key: "canyonWallSteepness",
+    label: "Wall steepness",
+    min: 0,
+    max: 1,
+    default: 0.7,
+    step: 0.01,
+    group: "Canyons",
+  },
+  {
+    key: "canyonMeander",
+    label: "Meander",
+    min: 0,
+    max: 1,
+    default: 0.4,
+    step: 0.01,
+    group: "Canyons",
   },
 ] as const satisfies readonly ParamMeta[];
 

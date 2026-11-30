@@ -55,6 +55,22 @@ vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 normal, float tilesPerMeter) 
   return xColor * blend.x + yColor * blend.y + zColor * blend.z;
 }
 
+vec3 stratumBands(float seaHeight) {
+  // 64 m beds. Keep this in step with stratumColor in the engine debug channels.
+  // Material index 5 is MATERIAL_STRATIFIED.
+  float t = fract(max(seaHeight, 0.0) / 64.0);
+  vec3 shale = vec3(0.40, 0.18, 0.13);
+  vec3 sand = vec3(0.86, 0.64, 0.38);
+  vec3 rust = vec3(0.64, 0.34, 0.18);
+  vec3 lime = vec3(0.78, 0.73, 0.60);
+  float bed = fract(t * 4.0);
+  float f = smoothstep(0.55, 0.95, bed);
+  if (t < 0.25) return mix(sand, rust, f);
+  if (t < 0.50) return mix(rust, lime, f);
+  if (t < 0.75) return mix(lime, shale, f);
+  return mix(shale, sand, f);
+}
+
 vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldNormal) {
   vec3 color;
   if (seaHeight < 0.0) {
@@ -66,14 +82,21 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
       paletteLookup(uBiomePalette, uBiomeCount, vBiomeId),
       clamp(vBiomeWeight, 0.0, 1.0)
     );
-    vec3 rock = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
-    color = mix(biome, rock, 0.28);
-    color = mix(color, vec3(0.45, 0.40, 0.36), smoothstep(0.28, 0.72, slopeAngle));
     float glow = materialGlow(vMaterialId);
     float altitude = smoothstep(0.42, 0.9, clamp(seaHeight / max(uAmplitude, 1.0), 0.0, 1.0));
-    // Fresh lava stays hot on a summit. Other materials keep the snow line.
-    color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.8 * (1.0 - glow));
-    color = mix(color, vec3(0.78, 0.16, 0.03), glow * 0.86);
+    if (abs(vMaterialId - 5.0) < 0.5) {
+      vec3 bands = stratumBands(seaHeight);
+      color = mix(biome, bands, 0.9);
+      color *= mix(1.0, 0.84, smoothstep(0.28, 0.72, slopeAngle));
+      color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.22);
+    } else {
+      vec3 rock = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
+      color = mix(biome, rock, 0.28);
+      color = mix(color, vec3(0.45, 0.40, 0.36), smoothstep(0.28, 0.72, slopeAngle));
+      // Fresh lava stays hot on a summit. Other materials keep the snow line.
+      color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.8 * (1.0 - glow));
+      color = mix(color, vec3(0.78, 0.16, 0.03), glow * 0.86);
+    }
   }
   vec3 grain = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 90.0);
   vec3 macro = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 4500.0);

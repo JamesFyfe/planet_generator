@@ -136,6 +136,10 @@ function skirtDepth(params: PlanetParams, edgeLength: number): number {
     const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
     depth = Math.max(depth, gridStep * params.craterDepthRatio * 8);
   }
+  if (params.canyonCount > 0 && params.canyonDepth > 0) {
+    const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
+    depth = Math.max(depth, Math.min(params.canyonDepth * 0.5, gridStep * 3));
+  }
   return Math.min(depth, edgeLength * 0.25);
 }
 

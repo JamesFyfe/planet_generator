@@ -64,6 +64,7 @@ export {
   craterLayer,
 } from "./features/craters";
 export { VOLCANO_LAYER_ORDER, volcanoLayer } from "./features/volcanoes";
+export { CANYON_LAYER_ORDER, CanyonKind, canyonLayer } from "./features/canyons";
 export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
 
 export type { Prng } from "./prng";

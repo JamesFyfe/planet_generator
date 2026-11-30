@@ -192,9 +192,9 @@ To add a layer without editing `sample.ts` or `chunk.ts`:
 1. Implement `FeatureLayer` in `packages/engine/src/features/<name>.ts`. Use `createSphereHash` unless the layer has a better index.
 2. Append it to `FEATURE_LAYERS` in `packages/engine/src/features/registry.ts`.
 3. Add sliders to `PLANET_PARAM_REGISTRY` and bump `PLANET_PARAMS_VERSION`. The explorer panel and the chunk cache key both follow the registry.
-4. A dedicated debug color is a new `DEBUG_CHANNEL_REGISTRY` entry. Height, biome, and material do not need one. Craters and Volcanoes both read `featureMask`. Volcano coverage is split into an extinct band below 0.5 and an erupting band above it.
+4. A dedicated debug color is a new `DEBUG_CHANNEL_REGISTRY` entry. Height, biome, and material do not need one. Craters, Volcanoes, and Canyons all read `featureMask`. Volcano coverage is split into an extinct band below 0.5 and an erupting band above it. Canyon brightness is the cut as a fraction of that segment's depth.
 
-Orders in use: craters `100`, volcanoes `200`. Reserve `300` for canyons.
+Orders in use: craters `100`, volcanoes `200`, canyons `300`.
 
 ### Craters
 
@@ -224,11 +224,23 @@ Chunks fade a cone narrower than about 2.25 grid steps and resolve it by about 7
 
 The Lava world preset turns detail noise off, drops sea level below the ocean basins, and turns the volcano sliders up so arcs, ridge shields, and hotspot chains are the relief.
 
+### Canyons
+
+`canyonLayer` is order 300. The `FeatureLayer` interface is unchanged. A canyon is a polyline. Each segment is a stamp: the center is the segment midpoint, and the influence radius covers half the segment plus the widened half-width. Chunks query that index and only evaluate nearby segments. Overlapping segments take the deeper cut, so a joint does not add and two canyons do not drill through each other.
+
+Count 0 leaves the previous height field unchanged. Starts prefer land above sea level that is arid, elevated, or on a rift. Erosional paths follow the perpendicular of a domain-warped ridged field and add a meander. Rift valleys and trench-like slots are separate paths along divergent boundaries: continental rifts (`BoundaryKind.rift`) get a wide flat floor and two benches, oceanic ridges (`BoundaryKind.ridge`) get a narrower steeper trench. Both stay on the boundary instead of the noise field. A path stops at the length cap or when the next step would leave the land.
+
+Depth and width taper to nothing at the ends and are greatest in the middle. The cross-section is a floor, then terraces whose treads are flat and whose risers meet the next tread smoothly, then a rim with zero depth. Wall steepness holds the depth out toward the rim. The floor is flat or tilted, and the tilt never cuts deeper than the centerline. The cut is applied to the height so far and clamped to sea level, which is the minimum floor. Ocean is not carved.
+
+Walls and the floor set the biome to bare rock and the material to `stratified` (index 5). The terrain shader bands that material by elevation in 64 m beds and does not replace the bands with the slope-rock gray. Coarse grids widen a scar that is still at least about half a cell and shallow it, so an orbit view keeps the line. Narrower than that, the scar fades out. `Planet.sample` stays full detail. The Canyons debug channel reads `featureMask` as the cut divided by that segment's depth: dim is the rim, bright is the floor. It shares the mask with craters and volcanoes, so those views mix where more than one density is above zero.
+
+The Canyonlands preset dries the climate, lowers sea level a little, and turns the canyon sliders up.
+
 ## Not a contract yet
 
 Do not invent these until the phase that needs them, and do not change them later without a note in `docs/PROGRESS.md`:
 
-- canyon, dune, and other island-chain layers beyond the hotspot trails above (use the feature interface; do not fold them into the volcano layer)
+- dune fields and island-chain layers beyond the hotspot trails above (use the feature interface; do not fold them into another layer)
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 

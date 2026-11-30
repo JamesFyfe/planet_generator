@@ -77,12 +77,20 @@ function volcanoReliefMeters(params: PlanetParams): number {
   return Number.isFinite(height) ? Math.max(0, height) : 0;
 }
 
+/** Deepest canyon cut. Count 0 adds nothing, matching the untouched height field. */
+function canyonReliefMeters(params: PlanetParams): number {
+  if (!(params.canyonCount > 0)) return 0;
+  const depth = params.canyonDepth;
+  return Number.isFinite(depth) ? Math.max(0, depth) : 0;
+}
+
 export function terrainRelief(params: PlanetParams): number {
   return (
     tectonicReliefMeters(params) +
     Math.abs(params.amplitude) +
     craterReliefMeters(params) +
-    volcanoReliefMeters(params)
+    volcanoReliefMeters(params) +
+    canyonReliefMeters(params)
   );
 }
 

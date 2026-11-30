@@ -1,5 +1,5 @@
 import { BIOMES } from "./data/biomes";
-import { MATERIALS } from "./data/materials";
+import { MATERIAL_STRATIFIED, MATERIALS } from "./data/materials";
 import type { PlanetParams } from "./params";
 import type { PlanetSample } from "./sample";
 import { CONTINENT_SHELF_M, OCEAN_BASIN_M, tectonicActivity } from "./tectonics/fields";
@@ -38,6 +38,7 @@ export const DEBUG_CHANNEL_REGISTRY = [
   { id: "hotspot", label: "Hotspots", lit: false },
   { id: "craters", label: "Craters", lit: false },
   { id: "volcanoes", label: "Volcanoes", lit: false },
+  { id: "canyons", label: "Canyons", lit: false },
 ] as const satisfies readonly DebugChannelMeta[];
 
 export type DebugChannelId = (typeof DEBUG_CHANNEL_REGISTRY)[number]["id"];
@@ -115,6 +116,12 @@ function terrainColor(params: PlanetParams, sample: PlanetSample, slope: number)
     Math.min(params.radius * SHORE_RADIUS_FRACTION, params.amplitude * SHORE_AMPLITUDE_FRACTION),
     1,
   );
+  if (sample.materialId === MATERIAL_STRATIFIED && sample.seaRelativeHeight >= 0) {
+    // Same beds as the lit shader, so a canyon wall is not one sandstone swatch.
+    const bands = stratumColor(sample.seaRelativeHeight);
+    const shade = smoothstep(SLOPE_ROCK_START, SLOPE_ROCK_END, slope) * 0.16;
+    return [bands[0] * (1 - shade), bands[1] * (1 - shade), bands[2] * (1 - shade)];
+  }
   if (sample.seaRelativeHeight < 0) {
     const activity = tectonicActivity(params);
     const oceanSpan = Math.max(
@@ -257,7 +264,25 @@ function biomeColor(sample: PlanetSample): Rgb {
   return lerp(secondary.color, primary.color, weight);
 }
 
+/** 64 m beds. Keep the colors and the period in step with `stratumBands` in the terrain shader. */
+function stratumColor(seaHeight: number): Rgb {
+  const period = 64;
+  const wrapped = ((seaHeight % period) + period) % period;
+  const t = wrapped / period;
+  const shale: Rgb = [0.4, 0.18, 0.13];
+  const sand: Rgb = [0.86, 0.64, 0.38];
+  const rust: Rgb = [0.64, 0.34, 0.18];
+  const lime: Rgb = [0.78, 0.73, 0.6];
+  const bed = (t * 4) % 1;
+  const f = smoothstep(0.55, 0.95, bed);
+  if (t < 0.25) return lerp(sand, rust, f);
+  if (t < 0.5) return lerp(rust, lime, f);
+  if (t < 0.75) return lerp(lime, shale, f);
+  return lerp(shale, sand, f);
+}
+
 function materialColor(sample: PlanetSample): Rgb {
+  if (sample.materialId === MATERIAL_STRATIFIED) return stratumColor(sample.seaRelativeHeight);
   const index = sample.materialId;
   return MATERIALS.find((material) => material.index === index)?.color ?? MATERIALS[0].color;
 }
@@ -289,6 +314,17 @@ function volcanoColor(mask: number): Rgb {
   if (t < 0.02) return VOLCANO_NONE;
   if (t < 0.52) return lerp(VOLCANO_NONE, VOLCANO_EXTINCT, t / 0.52);
   return lerp([0.9, 0.32, 0.06], VOLCANO_ACTIVE, (t - 0.52) / 0.48);
+}
+
+const CANYON_NONE: Rgb = [0.06, 0.07, 0.09];
+const CANYON_SHALLOW: Rgb = [0.72, 0.42, 0.2];
+const CANYON_DEEP: Rgb = [0.96, 0.9, 0.52];
+
+/** Shared feature mask. Brightness is the cut as a fraction of that canyon's depth. */
+function canyonColor(mask: number): Rgb {
+  const t = clamp(mask, 0, 1);
+  if (t < 0.04) return lerp(CANYON_NONE, CANYON_SHALLOW, t / 0.04);
+  return lerp(CANYON_SHALLOW, CANYON_DEEP, (t - 0.04) / 0.96);
 }
 
 export function colorForChannel(
@@ -333,6 +369,8 @@ export function colorForChannel(
       return craterColor(sample.featureMask);
     case "volcanoes":
       return volcanoColor(sample.featureMask);
+    case "canyons":
+      return canyonColor(sample.featureMask);
     default: {
       const unknown: never = channel;
       throw new Error(`Unknown debug channel "${String(unknown)}"`);

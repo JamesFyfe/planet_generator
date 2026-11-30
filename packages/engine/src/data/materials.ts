@@ -22,6 +22,13 @@ export const MATERIALS = [
   { id: "sedimentary", index: 2, label: "Sedimentary", color: [0.74, 0.64, 0.42], emissive: 0 },
   { id: "volcanic", index: 3, label: "Volcanic", color: [0.38, 0.16, 0.12], emissive: 0 },
   { id: "lava", index: 4, label: "Fresh lava", color: [0.95, 0.28, 0.05], emissive: 1 },
+  {
+    id: "stratified",
+    index: 5,
+    label: "Stratified",
+    color: [0.76, 0.58, 0.36],
+    emissive: 0,
+  },
 ] as const satisfies readonly MaterialDef[];
 
 export type MaterialId = (typeof MATERIALS)[number]["id"];
@@ -33,6 +40,8 @@ export const MATERIAL_GRANITE = 1;
 export const MATERIAL_SEDIMENTARY = 2;
 export const MATERIAL_VOLCANIC = 3;
 export const MATERIAL_LAVA = 4;
+/** Canyon walls. The terrain shader bands this row by elevation. */
+export const MATERIAL_STRATIFIED = 5;
 
 const MATERIAL_BY_INDEX = new Map<number, (typeof MATERIALS)[number]>(
   MATERIALS.map((material) => [material.index, material]),
