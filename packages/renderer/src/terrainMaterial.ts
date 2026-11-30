@@ -55,6 +55,18 @@ vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 normal, float tilesPerMeter) 
   return xColor * blend.x + yColor * blend.y + zColor * blend.z;
 }
 
+float saltCracks(vec3 p) {
+  // Two skewed grids so the joints are not cube-aligned. fwidth fades the
+  // lines once a cell is smaller than a pixel, which keeps the orbit view flat.
+  float px = max(length(fwidth(p)), 0.001);
+  vec3 fine = fract(p / 13.0);
+  vec3 mid = fract(vec3(p.y + p.z, p.z - p.x, p.x + p.y) / 29.0);
+  float edge = min(min(min(fine.x, fine.y), fine.z), min(min(mid.x, mid.y), mid.z));
+  edge = min(edge, min(min(1.0 - fine.x, 1.0 - fine.y), 1.0 - fine.z));
+  float w = max(px * 0.7, 0.12);
+  return smoothstep(0.0, w, edge);
+}
+
 vec3 stratumBands(float seaHeight) {
   // 64 m beds. Keep this in step with stratumColor in the engine debug channels.
   // Material index 5 is MATERIAL_STRATIFIED.
@@ -89,6 +101,15 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
       color = mix(biome, bands, 0.9);
       color *= mix(1.0, 0.84, smoothstep(0.28, 0.72, slopeAngle));
       color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.22);
+    } else if (abs(vMaterialId - 6.0) < 0.5) {
+      // Sand stays sand on a slip face. The slope-rock gray would paint the dunes as bedrock.
+      vec3 sand = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
+      color = mix(biome, sand, 0.86);
+      color = mix(color, color * vec3(0.9, 0.86, 0.76), smoothstep(0.34, 0.7, slopeAngle));
+    } else if (abs(vMaterialId - 7.0) < 0.5) {
+      vec3 salt = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
+      color = mix(biome, salt, 0.94);
+      color *= mix(0.7, 1.0, saltCracks(worldPos));
     } else {
       vec3 rock = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
       color = mix(biome, rock, 0.28);
@@ -220,7 +241,9 @@ diffuseColor.rgb = terrainAlbedo(vSeaHeight, vSlope, vWorldPos, normalize(vWorld
     "#include <roughnessmap_fragment>",
     `#include <roughnessmap_fragment>
 roughnessFactor = mix(0.9, 0.72, smoothstep(0.28, 0.72, vSlope));
-roughnessFactor = mix(roughnessFactor, 0.38, materialGlow(vMaterialId));`,
+roughnessFactor = mix(roughnessFactor, 0.38, materialGlow(vMaterialId));
+roughnessFactor = mix(roughnessFactor, 0.8, step(5.5, vMaterialId) * (1.0 - step(6.5, vMaterialId)));
+roughnessFactor = mix(roughnessFactor, 0.4, step(6.5, vMaterialId) * (1.0 - step(7.5, vMaterialId)));`,
     "roughnessmap_fragment",
   );
   // `irradiance` is declared by lights_fragment_begin for the standard

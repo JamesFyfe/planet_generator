@@ -29,7 +29,9 @@ function presetValues(overrides: Partial<PlanetPresetValues> = {}): PlanetPreset
  * noise off so the crater stamps are the relief. The lava world does the
  * same so the cones and flows are the relief. Canyonlands dries the climate
  * and cuts long scars into the plateaus; count 0 on the other presets leaves
- * those worlds uncut.
+ * those worlds uncut. Dune seas dries the climate and turns on dunes, salt
+ * pans, shelves, and island arcs. Amount 0 on the other presets leaves
+ * those surfaces off, except Archipelago, which keeps its shelves and arcs.
  */
 export const PLANET_PRESETS = [
   {
@@ -91,6 +93,8 @@ export const PLANET_PRESETS = [
       mountainHeight: 400,
       riftDepth: 120,
       boundaryWarp: 0.7,
+      shelfWidth: 18_000,
+      archipelagoDensity: 1.6,
     }),
   },
   {
@@ -195,6 +199,43 @@ export const PLANET_PRESETS = [
       canyonWidth: 6_500,
       canyonWallSteepness: 0.78,
       canyonMeander: 0.52,
+    }),
+  },
+  {
+    id: "dunes",
+    label: "Dune seas",
+    summary: "Arid continents, wind-aligned dunes, salt pans, shallow shelves, and island arcs.",
+    values: presetValues({
+      amplitude: 3_200,
+      seaLevel: -250,
+      continentStrength: 0.34,
+      mountainStrength: 0.16,
+      hillStrength: 0.08,
+      detailStrength: 0.06,
+      warpStrength: 0.16,
+      plateCount: 12,
+      continentalFraction: 0.58,
+      tectonicActivity: 1.05,
+      mountainHeight: 220,
+      riftDepth: 140,
+      boundaryWarp: 0.46,
+      hotspotCount: 4,
+      atmosphereDensity: 0.9,
+      cloudDensity: 0.15,
+      cloudCoverage: 0.12,
+      axialTilt: 18,
+      temperatureOffset: 8,
+      globalMoisture: 0.14,
+      windStrength: 1.2,
+      biomeSharpness: 1.35,
+      craterDensity: 0,
+      volcanoDensity: 0,
+      canyonCount: 0,
+      duneAmount: 1.2,
+      duneScale: 1_500,
+      saltFlatFrequency: 0.9,
+      shelfWidth: 16_000,
+      archipelagoDensity: 1.35,
     }),
   },
 ] as const satisfies readonly PlanetPreset[];

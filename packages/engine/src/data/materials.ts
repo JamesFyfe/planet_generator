@@ -29,6 +29,8 @@ export const MATERIALS = [
     color: [0.76, 0.58, 0.36],
     emissive: 0,
   },
+  { id: "sand", index: 6, label: "Sand", color: [0.84, 0.7, 0.42], emissive: 0 },
+  { id: "salt", index: 7, label: "Salt", color: [0.95, 0.96, 0.93], emissive: 0 },
 ] as const satisfies readonly MaterialDef[];
 
 export type MaterialId = (typeof MATERIALS)[number]["id"];
@@ -42,6 +44,10 @@ export const MATERIAL_VOLCANIC = 3;
 export const MATERIAL_LAVA = 4;
 /** Canyon walls. The terrain shader bands this row by elevation. */
 export const MATERIAL_STRATIFIED = 5;
+/** Dune fields. The terrain shader keeps this row sand-colored on a slip face. */
+export const MATERIAL_SAND = 6;
+/** Salt flats. The terrain shader draws a fine crack network on this row. */
+export const MATERIAL_SALT = 7;
 
 const MATERIAL_BY_INDEX = new Map<number, (typeof MATERIALS)[number]>(
   MATERIALS.map((material) => [material.index, material]),

@@ -65,6 +65,9 @@ export {
 } from "./features/craters";
 export { VOLCANO_LAYER_ORDER, volcanoLayer } from "./features/volcanoes";
 export { CANYON_LAYER_ORDER, CanyonKind, canyonLayer } from "./features/canyons";
+export { ISLAND_LAYER_ORDER, IslandKind, islandLayer } from "./features/islands";
+export { DUNE_LAYER_ORDER, duneLayer } from "./features/dunes";
+export { SALT_LAYER_ORDER, saltLayer } from "./features/salt";
 export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
 
 export type { Prng } from "./prng";

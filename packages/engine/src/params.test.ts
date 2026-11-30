@@ -71,6 +71,11 @@ describe("planet parameter registry", () => {
       "canyonWidth",
       "canyonWallSteepness",
       "canyonMeander",
+      "duneAmount",
+      "duneScale",
+      "saltFlatFrequency",
+      "shelfWidth",
+      "archipelagoDensity",
     ]);
     expect(new Set(PLANET_PARAM_REGISTRY.map((param) => param.group))).toEqual(
       new Set([
@@ -89,6 +94,9 @@ describe("planet parameter registry", () => {
         "Craters",
         "Volcanoes",
         "Canyons",
+        "Dunes",
+        "Salt flats",
+        "Islands",
       ]),
     );
   });

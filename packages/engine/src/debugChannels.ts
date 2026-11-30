@@ -1,5 +1,5 @@
 import { BIOMES } from "./data/biomes";
-import { MATERIAL_STRATIFIED, MATERIALS } from "./data/materials";
+import { MATERIAL_SALT, MATERIAL_SAND, MATERIAL_STRATIFIED, MATERIALS } from "./data/materials";
 import type { PlanetParams } from "./params";
 import type { PlanetSample } from "./sample";
 import { CONTINENT_SHELF_M, OCEAN_BASIN_M, tectonicActivity } from "./tectonics/fields";
@@ -39,6 +39,8 @@ export const DEBUG_CHANNEL_REGISTRY = [
   { id: "craters", label: "Craters", lit: false },
   { id: "volcanoes", label: "Volcanoes", lit: false },
   { id: "canyons", label: "Canyons", lit: false },
+  { id: "dunes", label: "Dunes", lit: false },
+  { id: "salt", label: "Salt flats", lit: false },
 ] as const satisfies readonly DebugChannelMeta[];
 
 export type DebugChannelId = (typeof DEBUG_CHANNEL_REGISTRY)[number]["id"];
@@ -116,6 +118,12 @@ function terrainColor(params: PlanetParams, sample: PlanetSample, slope: number)
     Math.min(params.radius * SHORE_RADIUS_FRACTION, params.amplitude * SHORE_AMPLITUDE_FRACTION),
     1,
   );
+  if (sample.materialId === MATERIAL_SALT && sample.seaRelativeHeight >= 0) {
+    return [0.94, 0.95, 0.92];
+  }
+  if (sample.materialId === MATERIAL_SAND && sample.seaRelativeHeight >= 0) {
+    return [0.84, 0.7, 0.42];
+  }
   if (sample.materialId === MATERIAL_STRATIFIED && sample.seaRelativeHeight >= 0) {
     // Same beds as the lit shader, so a canyon wall is not one sandstone swatch.
     const bands = stratumColor(sample.seaRelativeHeight);
@@ -327,6 +335,33 @@ function canyonColor(mask: number): Rgb {
   return lerp(CANYON_SHALLOW, CANYON_DEEP, (t - 0.04) / 0.96);
 }
 
+const DUNE_NONE: Rgb = [0.1, 0.08, 0.05];
+const DUNE_FIELD: Rgb = [0.72, 0.52, 0.22];
+const DUNE_CREST: Rgb = [0.96, 0.84, 0.48];
+
+/**
+ * Dune coverage is the low half of the shared mask. Salt and other features
+ * that write above 0.5 stay dark here.
+ */
+function duneColor(mask: number): Rgb {
+  if (mask >= 0.5) return DUNE_NONE;
+  const t = clamp(mask, 0, 0.48) / 0.48;
+  if (t < 0.04) return lerp(DUNE_NONE, DUNE_FIELD, t / 0.04);
+  return lerp(DUNE_FIELD, DUNE_CREST, (t - 0.04) / 0.96);
+}
+
+const SALT_NONE: Rgb = [0.08, 0.08, 0.09];
+const SALT_RIM: Rgb = [0.62, 0.64, 0.6];
+const SALT_BRIGHT: Rgb = [0.97, 0.98, 0.96];
+
+/** Salt coverage is the high half of the shared mask. */
+function saltColor(mask: number): Rgb {
+  if (mask < 0.5) return SALT_NONE;
+  const t = clamp((mask - 0.5) / 0.5, 0, 1);
+  if (t < 0.35) return lerp(SALT_NONE, SALT_RIM, t / 0.35);
+  return lerp(SALT_RIM, SALT_BRIGHT, (t - 0.35) / 0.65);
+}
+
 export function colorForChannel(
   channel: DebugChannelId,
   params: PlanetParams,
@@ -371,6 +406,10 @@ export function colorForChannel(
       return volcanoColor(sample.featureMask);
     case "canyons":
       return canyonColor(sample.featureMask);
+    case "dunes":
+      return duneColor(sample.featureMask);
+    case "salt":
+      return saltColor(sample.featureMask);
     default: {
       const unknown: never = channel;
       throw new Error(`Unknown debug channel "${String(unknown)}"`);
