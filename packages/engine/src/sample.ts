@@ -43,7 +43,11 @@ export interface PlanetSample {
   /** Weight of {@link biomeId}. The remainder is the secondary biome. */
   biomeWeight: number;
   materialId: number;
-  /** 0 outside feature stamps, approaching 1 in a fresh crater bowl. */
+  /**
+   * Strongest feature coverage in [0, 1]. Craters use it as bowl coverage.
+   * Volcanoes use the low half for extinct cones and the high half for
+   * erupting cones and lava.
+   */
   featureMask: number;
 }
 

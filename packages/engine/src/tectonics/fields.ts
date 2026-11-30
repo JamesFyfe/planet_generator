@@ -26,6 +26,7 @@ const COLLISION_RADIANS = 0.34;
 const RIFT_RADIANS = 0.22;
 const RIDGE_RADIANS = 0.2;
 const TRENCH_END = 0.16;
+// The volcano layer places arcs in this same lobe. Keep the two in step.
 const ARC_START = 0.04;
 const ARC_END = 0.28;
 
@@ -65,8 +66,24 @@ export function tectonicReliefMeters(params: PlanetParams): number {
  * Crater stamps sit on the shelf, so a dense field needs room for one bowl
  * and its rim. Density zero adds nothing.
  */
+/**
+ * Tallest volcano cone the stamps can add. Density 0 adds nothing, so the
+ * default planet's relief bound stays where it was. Keep this in step with
+ * `volcanoMaxHeight`: the cone height is never above that slider.
+ */
+function volcanoReliefMeters(params: PlanetParams): number {
+  if (!(params.volcanoDensity > 0)) return 0;
+  const height = params.volcanoMaxHeight;
+  return Number.isFinite(height) ? Math.max(0, height) : 0;
+}
+
 export function terrainRelief(params: PlanetParams): number {
-  return tectonicReliefMeters(params) + Math.abs(params.amplitude) + craterReliefMeters(params);
+  return (
+    tectonicReliefMeters(params) +
+    Math.abs(params.amplitude) +
+    craterReliefMeters(params) +
+    volcanoReliefMeters(params)
+  );
 }
 
 function smooth01(t: number): number {

@@ -31,6 +31,7 @@ describe("controlsFromRegistry", () => {
       "Tectonics",
       "Climate",
       "Craters",
+      "Volcanoes",
     ]);
   });
 });

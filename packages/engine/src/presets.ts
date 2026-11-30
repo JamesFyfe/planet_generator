@@ -26,7 +26,8 @@ function presetValues(overrides: Partial<PlanetPresetValues> = {}): PlanetPreset
  * Seed stays with the caller so the same planet can be restyled.
  * Continents come from the plate bake, so a preset that only retunes the
  * noise leaves the coastline where it was. The airless moon turns detail
- * noise off so the crater stamps are the relief.
+ * noise off so the crater stamps are the relief. The lava world does the
+ * same so the cones and flows are the relief.
  */
 export const PLANET_PRESETS = [
   {
@@ -121,6 +122,42 @@ export const PLANET_PRESETS = [
       craterAge: 0.45,
       craterDepthRatio: 0.17,
       craterRim: 0.22,
+      volcanoDensity: 0,
+      volcanicActivity: 0,
+    }),
+  },
+  {
+    id: "lava",
+    label: "Lava world",
+    summary: "Dry basaltic crust, subduction arcs, and hotspot chains with active flows.",
+    values: presetValues({
+      amplitude: 16_000,
+      seaLevel: -5_200,
+      continentStrength: 0,
+      mountainStrength: 0,
+      hillStrength: 0,
+      detailStrength: 0,
+      warpStrength: 0,
+      plateCount: 14,
+      continentalFraction: 0.08,
+      tectonicActivity: 1.35,
+      mountainHeight: 500,
+      riftDepth: 280,
+      boundaryWarp: 0.45,
+      hotspotCount: 9,
+      atmosphereDensity: 0.7,
+      cloudDensity: 0.25,
+      cloudCoverage: 0.12,
+      axialTilt: 8,
+      starDistance: 0.68,
+      temperatureOffset: 32,
+      globalMoisture: 0.08,
+      windStrength: 0.6,
+      volcanicActivity: 1.7,
+      volcanoDensity: 1.35,
+      volcanoMaxHeight: 5_200,
+      calderaChance: 0.42,
+      lavaFlowLength: 26_000,
     }),
   },
 ] as const satisfies readonly PlanetPreset[];
