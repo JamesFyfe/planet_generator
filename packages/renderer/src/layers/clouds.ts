@@ -1,6 +1,6 @@
 import { BackSide, FrontSide, Mesh, ShaderMaterial, SphereGeometry, Vector3 } from "three";
 import type { Group } from "three";
-import { cloudShellRadius } from "../lighting";
+import { atmosphereRadii, cloudShellRadius } from "../lighting";
 import type { PlanetLayer, PlanetRenderState } from "./types";
 
 const CLOUD_VERTEX = /* glsl */ `
@@ -19,6 +19,7 @@ const CLOUD_FRAGMENT = /* glsl */ `
   uniform float uCoverage;
   uniform float uDensity;
   uniform float uRadius;
+  uniform float uInner;
   varying vec3 vWorld;
 
   float hash(vec3 p) {
@@ -61,10 +62,20 @@ const CLOUD_FRAGMENT = /* glsl */ `
     float edge = 1.0 - uCoverage;
     float mask = smoothstep(edge, edge + 0.16, n);
     if (mask <= 0.001 || uDensity <= 0.0) discard;
-    float light = 0.18 + 0.82 * max(dot(dir, normalize(uSun)), 0.0);
-    float shade = 0.75 + 0.25 * n;
-    vec3 color = vec3(0.93, 0.95, 0.98) * light * shade;
-    gl_FragColor = vec4(toSrgb(color), mask * uDensity);
+    float ndl = dot(dir, normalize(uSun));
+    // Same shadow line as the air: cloud tops stay lit a little past the
+    // terminator, then fall off into a dim blue instead of staying white.
+    float clearance = sqrt(max(1.0 - (uInner * uInner) / max(uRadius * uRadius, 1.0), 0.0));
+    float shadowMu = -clearance;
+    float sunVis = smoothstep(shadowMu, 0.18, ndl);
+    vec3 dayColor = vec3(0.95, 0.96, 0.98);
+    vec3 sunsetColor = vec3(0.90, 0.38, 0.18);
+    vec3 nightColor = vec3(0.012, 0.016, 0.034);
+    vec3 litColor = mix(sunsetColor, dayColor, smoothstep(shadowMu, 0.28, ndl));
+    float shade = 0.72 + 0.28 * n;
+    vec3 color = mix(nightColor, litColor, sunVis) * shade;
+    float alpha = mask * uDensity * mix(0.45, 1.0, sunVis);
+    gl_FragColor = vec4(toSrgb(color), alpha);
   }
 `;
 
@@ -80,6 +91,7 @@ export function createCloudLayer(parent: Group): PlanetLayer {
       uCoverage: { value: 0.5 },
       uDensity: { value: 0.6 },
       uRadius: { value: 1 },
+      uInner: { value: 1 },
     },
     vertexShader: CLOUD_VERTEX,
     fragmentShader: CLOUD_FRAGMENT,
@@ -108,10 +120,12 @@ export function createCloudLayer(parent: Group): PlanetLayer {
       const coverage = uniforms.uCoverage;
       const density = uniforms.uDensity;
       const radiusUniform = uniforms.uRadius;
+      const inner = uniforms.uInner;
       if (time) time.value = state.timeSeconds;
       if (coverage) coverage.value = state.params.cloudCoverage;
       if (density) density.value = state.params.cloudDensity;
       if (radiusUniform) radiusUniform.value = radius;
+      if (inner) inner.value = atmosphereRadii(state.params).inner;
       mesh.position.copy(center);
       mesh.scale.setScalar(radius);
       const radial = Math.hypot(state.cameraWorld.x, state.cameraWorld.y, state.cameraWorld.z);

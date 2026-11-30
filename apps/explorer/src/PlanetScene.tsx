@@ -344,6 +344,11 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       cameraWorld,
       camera,
     });
+    const sun = sunDirection(
+      active.params.axialTilt,
+      active.params.rotationPeriod,
+      timeRef.current,
+    );
     const stats = manager.sync({
       selection: plan.chunks,
       cameraWorld,
@@ -351,6 +356,8 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       cacheKey: terrainCacheKey(channelRef.current, active.params),
       planetRadius: radius,
       relief,
+      sunDirection: sun,
+      atmosphereDensity: active.params.atmosphereDensity,
     });
     if (statsRef.current) statsRef.current.textContent = formatChunkStats(stats);
     const finished = performance.now();

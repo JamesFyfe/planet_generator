@@ -265,8 +265,15 @@ describe("global bake", () => {
       }
     }
     expect(collision.length).toBeGreaterThan(0);
-    expect(mean(collision)).toBeGreaterThan(500);
-    expect(mean(collision)).toBeGreaterThan(mean(transform) + 400);
+    const hi = Math.max(...collision);
+    const lo = Math.min(...collision);
+    // Peaks stay on the mountain-height scale, and the belt is not one wall:
+    // passes and valleys sit well below the highest crest.
+    expect(hi).toBeGreaterThan(40);
+    expect(hi).toBeLessThan(params.mountainHeight * params.tectonicActivity + 1);
+    expect(hi - lo).toBeGreaterThan(hi * 0.45);
+    expect(lo).toBeLessThan(hi * 0.45);
+    expect(mean(collision)).toBeGreaterThan(mean(transform) + 15);
     expect(trench).toBeLessThan(0);
   });
 

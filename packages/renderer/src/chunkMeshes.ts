@@ -58,6 +58,10 @@ export interface ChunkMeshFrame {
   cacheKey: string;
   planetRadius: number;
   relief: number;
+  /** Unit vector toward the sun. Drives the day-side sky fill. */
+  sunDirection?: Vec3;
+  /** 0 is airless. The sky fill fades with this. */
+  atmosphereDensity?: number;
 }
 
 export interface ChunkMeshStats {
@@ -292,6 +296,16 @@ export function createChunkMeshManager(
         next.cameraWorld.y,
         next.cameraWorld.z,
       );
+      if (next.sunDirection) {
+        terrain.uniforms.uSunDirection.value.set(
+          next.sunDirection.x,
+          next.sunDirection.y,
+          next.sunDirection.z,
+        );
+      }
+      if (next.atmosphereDensity !== undefined) {
+        terrain.uniforms.uAtmosphereDensity.value = next.atmosphereDensity;
+      }
       if (next.cacheKey !== cacheKey) {
         generation += 1;
         cacheKey = next.cacheKey;

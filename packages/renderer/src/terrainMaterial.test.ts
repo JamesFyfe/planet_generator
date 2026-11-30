@@ -25,6 +25,9 @@ describe("terrain material", () => {
     expect(shader.vertexShader).toContain(
       "vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz + uCameraWorld;",
     );
+    expect(shader.fragmentShader).toContain("uniform vec3 uSunDirection");
+    expect(shader.fragmentShader).toContain("irradiance += vec3(0.62, 0.70, 0.82)");
+    expect(shader.uniforms.uSunDirection).toBe(terrain.uniforms.uSunDirection);
     expect(shader.fragmentShader).toContain("sampleTriplanar");
     expect(shader.fragmentShader).toContain("smoothstep(0.28, 0.72, slopeAngle)");
     expect(shader.fragmentShader).toContain("uTriplanarMap");

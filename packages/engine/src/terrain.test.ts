@@ -130,5 +130,10 @@ describe("presets", () => {
     expect(heights(rugged)).not.toEqual(heights(applied));
     expect(heights(scattered)).not.toEqual(heights(rugged));
     expect(matchingPlanetPreset(rugged)?.id).toBe("highlands");
+    expect(rugged.continentalFraction).toBeGreaterThan(applied.continentalFraction);
+    expect(rugged.mountainHeight).toBeGreaterThan(applied.mountainHeight);
+    expect(scattered.seaLevel).toBeGreaterThan(applied.seaLevel);
+    expect(scattered.continentalFraction).toBeLessThan(applied.continentalFraction);
+    expect(scattered.plateCount).toBeGreaterThan(applied.plateCount);
   });
 });
