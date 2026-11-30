@@ -30,6 +30,8 @@ describe("terrain material", () => {
     expect(shader.uniforms.uSunDirection).toBe(terrain.uniforms.uSunDirection);
     expect(shader.fragmentShader).toContain("sampleTriplanar");
     expect(shader.fragmentShader).toContain("smoothstep(0.28, 0.72, slopeAngle)");
+    expect(shader.fragmentShader).toContain("stratumBands");
+    expect(shader.fragmentShader).toContain("abs(vMaterialId - 5.0) < 0.5");
     expect(shader.fragmentShader).toContain("uTriplanarMap");
     expect(shader.fragmentShader).toContain("materialGlow");
     expect(shader.fragmentShader).toContain(

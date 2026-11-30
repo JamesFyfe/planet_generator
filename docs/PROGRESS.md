@@ -159,3 +159,15 @@ Screenshots, seed 5: `docs/screenshots/phase-7/lava-orbit-terrain.png`, `lava-or
 **Known issues.** `Planet.sample` and a coarse chunk disagree on purpose where the LOD fade is active. The first chunk in a worker still pays for the plate bake, the stamp list, and the downslope walks. An arc can gap where the warp pull fails the boundary-pair check. Ridge shields are low and often stay under an Earthlike sea. On the lava preset the wide shore band paints the dry basins blue, so the cones read as the high ground and the glow.
 
 **Next.** Phase 7c canyons at order 300.
+
+## 2026-11-29 — Phase 7c canyons
+
+**Changed.** `PlanetParams` is version 9. Canyons are a `FeatureLayer` at order 300. The interface is unchanged. A path is a polyline of segments in the sphere hash, so a chunk only evaluates segments whose footprint reaches it. Erosional canyons start on arid or elevated land and follow a domain-warped ridged field, plus a meander. Rift valleys and trench slots are separate paths along divergent boundaries: continental rifts are wider with a flat floor and two benches, oceanic ridges are narrower and steeper, and both stop when the next step would leave the land. Depth and width taper at the ends and peak in the middle. Walls are terraced. The cut is clamped to sea level, which is the minimum floor, and it never exceeds the depth slider. Walls and floors set the biome to bare rock and the material to `stratified`. The terrain shader bands that material in 64 m beds and keeps the bands on steep slopes. Count 0 leaves the height field unchanged. The Canyons debug channel reads `featureMask` as the cut divided by that segment's depth. The Canyonlands preset dries the climate and turns the canyon sliders up.
+
+Screenshots, Canyonlands, seed 11: `docs/screenshots/phase-7/canyon-orbit-terrain.png`, `canyon-orbit-canyons.png`, `canyon-rift-terrain.png`, `canyon-rift-canyons.png`, `canyon-wall-terrain.png`, `canyon-wall-canyons.png`.
+
+**Unfinished.** Dunes, salt flats, and island chains beyond the hotspot trails. An oceanic trench only carves where the ridge stands above sea level, so the Canyonlands ocean hides those slots.
+
+**Known issues.** `featureMask` is still shared, so the canyon view mixes with craters and volcanoes when those densities are above zero. A one-level LOD gap can show a wider, shallower scar; skirts cover the crack and do not morph it. The first chunk in a worker pays for the plate bake, the climate sample used to score starts, and the path walk. After that, a chunk on this machine was about 20–35 ms. From orbit the bright part of the mask is the floor, because the walls are a smaller fraction of the depth.
+
+**Next.** Phase 7 surface extras: dunes in deserts, then salt flats.

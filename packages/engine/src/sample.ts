@@ -46,7 +46,8 @@ export interface PlanetSample {
   /**
    * Strongest feature coverage in [0, 1]. Craters use it as bowl coverage.
    * Volcanoes use the low half for extinct cones and the high half for
-   * erupting cones and lava.
+   * erupting cones and lava. Canyons use it as cut depth over that
+   * segment's depth, so a floor is brighter than its rim.
    */
   featureMask: number;
 }

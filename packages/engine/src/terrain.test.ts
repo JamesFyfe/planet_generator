@@ -105,6 +105,7 @@ describe("presets", () => {
       "archipelago",
       "moon",
       "lava",
+      "canyons",
     ]);
     for (const preset of PLANET_PRESETS) {
       expect(preset.label.length).toBeGreaterThan(0);
@@ -154,5 +155,14 @@ describe("presets", () => {
     expect(molten.hotspotCount).toBeGreaterThan(applied.hotspotCount);
     expect(molten.lavaFlowLength).toBeGreaterThan(10_000);
     expect(molten.continentStrength).toBe(0);
+    const canyons = PLANET_PRESETS.find((preset) => preset.id === "canyons");
+    if (!canyons) throw new Error("missing canyon preset");
+    const carved = applyPlanetPreset(current, canyons);
+    expect(matchingPlanetPreset(carved)?.id).toBe("canyons");
+    expect(carved.canyonCount).toBeGreaterThan(8);
+    expect(carved.canyonDepth).toBeGreaterThan(1_000);
+    expect(carved.globalMoisture).toBeLessThan(applied.globalMoisture);
+    expect(carved.volcanoDensity).toBe(0);
+    expect(carved.craterDensity).toBe(0);
   });
 });

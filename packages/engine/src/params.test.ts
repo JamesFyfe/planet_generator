@@ -65,6 +65,12 @@ describe("planet parameter registry", () => {
       "volcanoMaxHeight",
       "calderaChance",
       "lavaFlowLength",
+      "canyonCount",
+      "canyonMaxLength",
+      "canyonDepth",
+      "canyonWidth",
+      "canyonWallSteepness",
+      "canyonMeander",
     ]);
     expect(new Set(PLANET_PARAM_REGISTRY.map((param) => param.group))).toEqual(
       new Set([
@@ -82,6 +88,7 @@ describe("planet parameter registry", () => {
         "Climate",
         "Craters",
         "Volcanoes",
+        "Canyons",
       ]),
     );
   });

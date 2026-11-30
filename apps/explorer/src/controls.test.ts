@@ -32,6 +32,7 @@ describe("controlsFromRegistry", () => {
       "Climate",
       "Craters",
       "Volcanoes",
+      "Canyons",
     ]);
   });
 });
