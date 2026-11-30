@@ -84,13 +84,24 @@ function canyonReliefMeters(params: PlanetParams): number {
   return Number.isFinite(depth) ? Math.max(0, depth) : 0;
 }
 
+/**
+ * Tallest dune crest. Amount 0 adds nothing. Keep the 48 m in step with
+ * `DUNE_CREST_M` in the dune layer.
+ */
+function duneReliefMeters(params: PlanetParams): number {
+  if (!(params.duneAmount > 0)) return 0;
+  const amount = params.duneAmount;
+  return Number.isFinite(amount) ? Math.max(0, amount) * 48 : 0;
+}
+
 export function terrainRelief(params: PlanetParams): number {
   return (
     tectonicReliefMeters(params) +
     Math.abs(params.amplitude) +
     craterReliefMeters(params) +
     volcanoReliefMeters(params) +
-    canyonReliefMeters(params)
+    canyonReliefMeters(params) +
+    duneReliefMeters(params)
   );
 }
 

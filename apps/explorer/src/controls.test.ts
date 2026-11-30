@@ -33,6 +33,9 @@ describe("controlsFromRegistry", () => {
       "Craters",
       "Volcanoes",
       "Canyons",
+      "Dunes",
+      "Salt flats",
+      "Islands",
     ]);
   });
 });

@@ -442,6 +442,8 @@ describe("debug channels", () => {
       "craters",
       "volcanoes",
       "canyons",
+      "dunes",
+      "salt",
     ]);
     expect(isDebugChannelId("height")).toBe(true);
     expect(isDebugChannelId("biome")).toBe(true);

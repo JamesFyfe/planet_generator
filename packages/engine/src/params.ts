@@ -1,4 +1,4 @@
-export const PLANET_PARAMS_VERSION = 9;
+export const PLANET_PARAMS_VERSION = 10;
 
 export interface ParamMeta {
   key: string;
@@ -33,6 +33,9 @@ export interface ParamMeta {
  * field and the chains stay one list. Heights are meters.
  * Version 9 adds canyons. Count 0 leaves the height field unchanged.
  * Length, depth, and width are meters. The floor of a cut is sea level.
+ * Version 10 adds dunes, salt flats, and island shelves. Amount, frequency,
+ * shelf width, and archipelago density at 0 leave the height field unchanged.
+ * Dune scale and shelf width are meters.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -574,6 +577,51 @@ export const PLANET_PARAM_REGISTRY = [
     default: 0.4,
     step: 0.01,
     group: "Canyons",
+  },
+  {
+    key: "duneAmount",
+    label: "Amount",
+    min: 0,
+    max: 2,
+    default: 0,
+    step: 0.01,
+    group: "Dunes",
+  },
+  {
+    key: "duneScale",
+    label: "Scale (m)",
+    min: 250,
+    max: 12_000,
+    default: 1_600,
+    step: 50,
+    group: "Dunes",
+  },
+  {
+    key: "saltFlatFrequency",
+    label: "Frequency",
+    min: 0,
+    max: 1,
+    default: 0,
+    step: 0.01,
+    group: "Salt flats",
+  },
+  {
+    key: "shelfWidth",
+    label: "Shelf width (m)",
+    min: 0,
+    max: 80_000,
+    default: 0,
+    step: 500,
+    group: "Islands",
+  },
+  {
+    key: "archipelagoDensity",
+    label: "Archipelago density",
+    min: 0,
+    max: 4,
+    default: 0,
+    step: 0.01,
+    group: "Islands",
   },
 ] as const satisfies readonly ParamMeta[];
 

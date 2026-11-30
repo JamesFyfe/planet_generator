@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`8`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`10`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -91,6 +91,16 @@ Volcano density 0 generates no stamps, so the default Earthlike height field is 
 | volcanoMaxHeight | Volcanoes | 100 – 12_000 m, step 100 | 4_500   |
 | calderaChance    | Volcanoes | 0 – 1, step 0.01         | 0.3     |
 | lavaFlowLength   | Volcanoes | 0 – 80_000 m, step 500   | 14_000  |
+
+Dune amount 0 leaves the height field unchanged. Scale is the ridge spacing in meters. Amount 1 raises a crest by about 48 m, small next to the shelf and still visible up close. Salt frequency 0 places no pans. Shelf width 0 leaves the tectonic coast ramp unchanged. Archipelago density 0 places no islets. Hotspot islets read the plate model's hotspot list and stay inside that plume's kernel; they do not step along plate velocity.
+
+| key                | group      | range                   | default |
+| ------------------ | ---------- | ----------------------- | ------- |
+| duneAmount         | Dunes      | 0 – 2, step 0.01        | 0       |
+| duneScale          | Dunes      | 250 – 12_000 m, step 50 | 1_600   |
+| saltFlatFrequency  | Salt flats | 0 – 1, step 0.01        | 0       |
+| shelfWidth         | Islands    | 0 – 80_000 m, step 500  | 0       |
+| archipelagoDensity | Islands    | 0 – 4, step 0.01        | 0       |
 
 ## Noise
 
@@ -194,7 +204,7 @@ To add a layer without editing `sample.ts` or `chunk.ts`:
 3. Add sliders to `PLANET_PARAM_REGISTRY` and bump `PLANET_PARAMS_VERSION`. The explorer panel and the chunk cache key both follow the registry.
 4. A dedicated debug color is a new `DEBUG_CHANNEL_REGISTRY` entry. Height, biome, and material do not need one. Craters, Volcanoes, and Canyons all read `featureMask`. Volcano coverage is split into an extinct band below 0.5 and an erupting band above it. Canyon brightness is the cut as a fraction of that segment's depth.
 
-Orders in use: craters `100`, volcanoes `200`, canyons `300`.
+Orders in use: craters `100`, volcanoes `200`, canyons `300`, islands `400`, dunes `500`, salt `600`. Dunes write coverage into the low half of `featureMask` and salt flats write theirs into the high half, so the two debug views can share the one mask. Other feature densities still mix into that value when they are above zero.
 
 ### Craters
 
@@ -236,11 +246,17 @@ Walls and the floor set the biome to bare rock and the material to `stratified` 
 
 The Canyonlands preset dries the climate, lowers sea level a little, and turns the canyon sliders up.
 
+### Dunes, salt, and islands
+
+`duneLayer` is order 500. The `FeatureLayer` interface is unchanged. Amount 0 generates no stamp. Otherwise one sphere-wide stamp gates a field: oriented ridged noise in the local prevailing wind, with the 30° and 60° cell walls blended so a ridge does not tear. Steady wind builds linear ridges, moderate wind builds crescent-like breaks, and the horse latitudes plus a low-frequency gust build star dunes. Coverage is desert, fading through moisture into vegetation and through slope into rock. Crests are about `48 m * amount`. Coarse grids fade a wavelength that covers fewer than about six cells. The sand material is index 6. The Dunes debug channel reads the low half of `featureMask`.
+
+`saltLayer` is order 600. Frequency 0 generates no stamps. A stamp is a climate-grid pit: land, low slope, arid (desert, or a dry savanna), and lower than its four neighbors. The deepest fraction of those pits, scaled by frequency, becomes a pan. The floor is that cell's height and stays above sea level. The interior is flat; the rim falls to the surrounding ground with a zero derivative. The salt material is index 7. The terrain shader draws a crack network on that material and lets the cracks fade once a cell is smaller than a pixel, so an orbit view stays a bright patch. The Salt flats channel reads the high half of `featureMask`.
+
+`islandLayer` is order 400. The `FeatureLayer` interface is unchanged. Shelf width 0 and density 0 generate no stamps. Shelves are disks on the oceanic side of a continental margin, read from the plate model, and they do not fill a subduction trench. The disk raises the floor toward a depth of about 45–145 m and does not cross sea level. Island arcs are clusters in the same 0.04–0.28 rad subduction lobe the volcano layer uses (`VOLCANO_ARC_START` / `VOLCANO_ARC_END`). Hotspot islets are a cluster inside the shared hotspot kernel. They do not walk plate velocity, so they do not rebuild the volcanic chain. Overlapping lifts take the larger one. Land that is already above sea level is left alone, which keeps a volcano cone. The Dune seas preset turns these sliders up. Archipelago keeps a shelf and a density so that preset still matches its name.
+
 ## Not a contract yet
 
-Do not invent these until the phase that needs them, and do not change them later without a note in `docs/PROGRESS.md`:
-
-- dune fields and island-chain layers beyond the hotspot trails above (use the feature interface; do not fold them into another layer)
+Feature layers through dunes, salt, and islands are specified above. Do not add the next phase's contracts, and do not change an existing one, without a note in `docs/PROGRESS.md`.
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 

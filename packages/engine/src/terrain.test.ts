@@ -106,6 +106,7 @@ describe("presets", () => {
       "moon",
       "lava",
       "canyons",
+      "dunes",
     ]);
     for (const preset of PLANET_PRESETS) {
       expect(preset.label.length).toBeGreaterThan(0);
@@ -164,5 +165,14 @@ describe("presets", () => {
     expect(carved.globalMoisture).toBeLessThan(applied.globalMoisture);
     expect(carved.volcanoDensity).toBe(0);
     expect(carved.craterDensity).toBe(0);
+    const dunes = PLANET_PRESETS.find((preset) => preset.id === "dunes");
+    if (!dunes) throw new Error("missing dune preset");
+    const dry = applyPlanetPreset(current, dunes);
+    expect(matchingPlanetPreset(dry)?.id).toBe("dunes");
+    expect(dry.duneAmount).toBeGreaterThan(0);
+    expect(dry.saltFlatFrequency).toBeGreaterThan(0);
+    expect(dry.shelfWidth).toBeGreaterThan(0);
+    expect(dry.archipelagoDensity).toBeGreaterThan(0);
+    expect(dry.globalMoisture).toBeLessThan(applied.globalMoisture);
   });
 });
