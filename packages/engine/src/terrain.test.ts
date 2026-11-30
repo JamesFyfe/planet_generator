@@ -98,11 +98,12 @@ describe("layered terrain", () => {
 });
 
 describe("presets", () => {
-  it("offers three looks whose values stay inside the registry", () => {
+  it("offers looks whose values stay inside the registry", () => {
     expect(PLANET_PRESETS.map((preset) => preset.id)).toEqual([
       "earthlike",
       "highlands",
       "archipelago",
+      "moon",
     ]);
     for (const preset of PLANET_PRESETS) {
       expect(preset.label.length).toBeGreaterThan(0);
@@ -135,5 +136,12 @@ describe("presets", () => {
     expect(scattered.seaLevel).toBeGreaterThan(applied.seaLevel);
     expect(scattered.continentalFraction).toBeLessThan(applied.continentalFraction);
     expect(scattered.plateCount).toBeGreaterThan(applied.plateCount);
+    const moon = PLANET_PRESETS.find((preset) => preset.id === "moon");
+    if (!moon) throw new Error("missing moon preset");
+    const airless = applyPlanetPreset(current, moon);
+    expect(matchingPlanetPreset(airless)?.id).toBe("moon");
+    expect(airless.atmosphereDensity).toBe(0);
+    expect(airless.craterDensity).toBeGreaterThan(1);
+    expect(airless.seed).toBe(42);
   });
 });

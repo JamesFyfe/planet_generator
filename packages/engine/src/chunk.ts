@@ -1,12 +1,13 @@
 import { CUBE_FACE_COUNT, cubeFacePoint, spherifyCube } from "./cubeSphere";
 import type { CubeFaceIndex } from "./cubeSphere";
+import { applyFeatureSurface, prepareChunkFeatures } from "./features/compose";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
 import { sampleClimate } from "./climate/bake";
 import { sampleDirection } from "./sample";
 import { terrainSkirtFrequency } from "./terrain";
 import { tectonicReliefMeters } from "./tectonics/fields";
-import { cross, dot, length, normalize, scale, sub } from "./vec3";
+import { angularDistance, cross, dot, length, normalize, scale, sub } from "./vec3";
 
 /**
  * Vertices along one edge of a chunk, including the shared border.
@@ -48,6 +49,8 @@ export interface ChunkData {
   rainfall: Float32Array;
   /** Unit prevailing wind, xyz per vertex. */
   wind: Float32Array;
+  /** Feature coverage in [0, 1]. Skirts copy the edge they hang from. */
+  featureMask: Float32Array;
   indices: Uint32Array;
   /**
    * Planet-centered reference point, meters, kept in float64.
@@ -127,7 +130,12 @@ function skirtDepth(params: PlanetParams, edgeLength: number): number {
   const gradient =
     (Math.abs(params.amplitude) * terrainSkirtFrequency(params) + tectonicReliefMeters(params)) *
     (edgeLength / params.radius);
-  const depth = Math.max(edgeLength * 0.025, gradient * 2);
+  let depth = Math.max(edgeLength * 0.025, gradient * 2);
+  if (params.craterDensity > 0 && params.craterDepthRatio > 0) {
+    // Adjacent LODs only disagree inside the fade band, a few cells wide.
+    const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
+    depth = Math.max(depth, gridStep * params.craterDepthRatio * 8);
+  }
   return Math.min(depth, edgeLength * 0.25);
 }
 
@@ -216,19 +224,45 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
   const moisture = new Float32Array(vertexCount);
   const rainfall = new Float32Array(vertexCount);
   const wind = new Float32Array(vertexCount * 3);
+  const featureMask = new Float32Array(vertexCount);
   const directions: Vec3[] = new Array(surfaceCount);
+  const midU = (u0 + u1) / 2;
+  const midV = (v0 + v1) / 2;
+  const centerDir = spherifyCube(cubeFacePoint(request.face, midU, midV));
+  const edgeLength =
+    params.radius *
+    angularDistance(
+      spherifyCube(cubeFacePoint(request.face, u0, midV)),
+      spherifyCube(cubeFacePoint(request.face, u1, midV)),
+    );
+  const gridStep = edgeLength / (grid - 1);
+  // Corners are not equidistant after the cube is spherified, so the query
+  // cap has to reach the farthest one or that corner drops a real stamp.
+  let chunkRadius = 0;
+  for (const cornerU of [u0, u1]) {
+    for (const cornerV of [v0, v1]) {
+      chunkRadius = Math.max(
+        chunkRadius,
+        angularDistance(centerDir, spherifyCube(cubeFacePoint(request.face, cornerU, cornerV))),
+      );
+    }
+  }
+  chunkRadius += 1e-4;
+  const prepared = prepareChunkFeatures(params, centerDir, chunkRadius, gridStep);
+  const detail = { gridStepMeters: gridStep, prepared };
 
   for (let j = 0; j < grid; j++) {
     const v = v0 + ((v1 - v0) * j) / (grid - 1);
     for (let i = 0; i < grid; i++) {
       const u = u0 + ((u1 - u0) * i) / (grid - 1);
       const direction = spherifyCube(cubeFacePoint(request.face, u, v));
-      const sample = sampleDirection(params, direction);
+      const sample = sampleDirection(params, direction, undefined, detail);
       const radial = Math.max(params.radius + sample.height, params.radius * 1e-4);
       const index = surfaceVertex(i, j);
       directions[index] = direction;
       height[index] = sample.height;
       seaRelativeHeight[index] = sample.seaRelativeHeight;
+      featureMask[index] = sample.featureMask;
       writeVec3(world, index, scale(direction, radial));
     }
   }
@@ -247,10 +281,21 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       if (!direction) throw new Error(`Missing chunk direction ${index}`);
       slope[index] = Math.acos(Math.min(1, Math.max(-1, dot(normal, direction))));
       const climate = sampleClimate(params, direction, seaRelativeHeight[index] ?? 0, slope[index]);
-      biomeId[index] = climate.biomeId;
-      biomeSecondary[index] = climate.secondaryBiomeId;
-      biomeWeight[index] = climate.biomeWeight;
-      materialId[index] = climate.materialId;
+      const surface = applyFeatureSurface(
+        params,
+        direction,
+        {
+          biomeId: climate.biomeId,
+          secondaryBiomeId: climate.secondaryBiomeId,
+          biomeWeight: climate.biomeWeight,
+          materialId: climate.materialId,
+        },
+        detail,
+      );
+      biomeId[index] = surface.biomeId;
+      biomeSecondary[index] = surface.secondaryBiomeId;
+      biomeWeight[index] = surface.biomeWeight;
+      materialId[index] = surface.materialId;
       temperature[index] = climate.temperature;
       moisture[index] = climate.moisture;
       rainfall[index] = climate.rainfall;
@@ -258,13 +303,6 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
     }
   }
 
-  const midV = (v0 + v1) / 2;
-  const edgeLength =
-    params.radius *
-    angleBetween(
-      spherifyCube(cubeFacePoint(request.face, u0, midV)),
-      spherifyCube(cubeFacePoint(request.face, u1, midV)),
-    );
   const drop = skirtDepth(params, edgeLength);
 
   const edges: readonly { fixedI: number | null; fixedJ: number | null; skirtEdge: number }[] = [
@@ -298,6 +336,7 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       temperature[skirt] = temperature[source] ?? 0;
       moisture[skirt] = moisture[source] ?? 0;
       rainfall[skirt] = rainfall[source] ?? 0;
+      featureMask[skirt] = featureMask[source] ?? 0;
       const windSource = source * 3;
       const windSkirt = skirt * 3;
       wind[windSkirt] = wind[windSource] ?? 0;
@@ -364,14 +403,11 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
     moisture,
     rainfall,
     wind,
+    featureMask,
     indices,
     origin,
     boundingRadius: boundingRadius + 0.5,
   };
-}
-
-function angleBetween(a: Vec3, b: Vec3): number {
-  return Math.acos(Math.min(1, Math.max(-1, dot(a, b))));
 }
 
 /** Unit direction of a chunk vertex, including skirt vertices copied from their edge. */

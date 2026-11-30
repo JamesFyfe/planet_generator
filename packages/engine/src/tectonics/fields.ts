@@ -1,4 +1,5 @@
 import type { BakeFieldSource } from "../bake/cubemap";
+import { craterReliefMeters } from "../features/craters";
 import { fbm, ridgedMultifractal } from "../noise/fractal";
 import { simplex3 } from "../noise/simplex";
 import type { PlanetParams } from "../params";
@@ -59,9 +60,13 @@ export function tectonicReliefMeters(params: PlanetParams): number {
   return CONTINENT_SHELF_M + OCEAN_BASIN_M + mountains + rifts;
 }
 
-/** Largest |radial displacement| the height function can produce, in meters. */
+/**
+ * Largest |radial displacement| the height function can produce, in meters.
+ * Crater stamps sit on the shelf, so a dense field needs room for one bowl
+ * and its rim. Density zero adds nothing.
+ */
 export function terrainRelief(params: PlanetParams): number {
-  return tectonicReliefMeters(params) + Math.abs(params.amplitude);
+  return tectonicReliefMeters(params) + Math.abs(params.amplitude) + craterReliefMeters(params);
 }
 
 function smooth01(t: number): number {

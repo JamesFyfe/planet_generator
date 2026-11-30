@@ -133,3 +133,17 @@ Atmosphere, stars, clouds, and a sea-level ocean share the floating origin. Time
 **Known issues.** The continental shelf is still about 2 km, spread over a wider ramp. A 512 bake is still about a second.
 
 **Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.
+
+## 2026-11-29 — Phase 7a feature layers and craters
+
+**Changed.** `PlanetParams` is version 7. Height is the tectonic shelf, then layered detail, then `FEATURE_LAYERS` in order. A layer generates a seeded list, serves it from a spherical grid hash, and may override height, biome, and material. Craters are the only layer (`order` 100). Volcanoes and canyons should take 200 and 300 and register themselves; they should not edit the sampler. The contract is in `docs/ARCHITECTURE.md` under Feature layers.
+
+Craters use a diameter^-3 power law, uniform positions, and an age bias. Simple bowls have a rim and an ejecta blanket. Wider craters are complex (flat floor, central peak). Older stamps are shallower. A newer crater of similar size replaces the bowl under it; a smaller one only dents that surface. Chunks query stamps near the patch. Bowls smaller than the grid fade out instead of aliasing. `Planet.sample` stays full detail. Density 0 leaves the previous height field unchanged. The Craters debug channel shows `featureMask`. The Airless moon preset drops air, clouds, ocean, and detail noise so the stamps are the relief.
+
+Screenshots, moon preset, seed 4: `docs/screenshots/phase-7/moon-orbit-terrain.png`, `moon-approach-terrain.png`, `moon-ground-terrain.png`, `moon-orbit-craters.png`, `moon-ground-craters.png`.
+
+**Unfinished.** No volcanoes, canyons, dunes, or island chains. Crater color is a bare-rock and basalt blend on the climate biome, so plains between stamps still take the climate palette. The stamp list is capped at 8192, so a large planet at high density is less saturated than the power law alone would be.
+
+**Known issues.** `Planet.sample` and a coarse chunk disagree on purpose where the fade is active. A one-level LOD gap can still show a shallow version of a bowl beside the resolved one; skirts cover the seam, they do not morph it. The flat crust makes the existing chunk-edge lighting seams easier to see than they are on a noisy continent. The first chunk in a worker still pays for the plate bake, and now also for the stamp list. On this machine the moon at seed 4 built chunks in about 14–23 ms on average (42 ms while the first orbit filled), with max LOD 3 from orbit, 6 on approach, and 8 near the ground.
+
+**Next.** Phase 7b volcanoes on the same interface, at order 200, using the plate bake for hotspots and boundaries.

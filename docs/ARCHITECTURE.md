@@ -1,6 +1,6 @@
 # Architecture
 
-Current contracts for Planet Engine. Phase 2 adds the chunk quadtree, screen-space LOD selection, chunk meshes with a floating origin, and a worker pool for chunk generation. The feature-layer interface and the global bake are not contracts yet.
+Current contracts for Planet Engine. Phase 2 adds the chunk quadtree, screen-space LOD selection, chunk meshes with a floating origin, and a worker pool for chunk generation. The feature-layer interface is a contract: new stamps are new layers, not edits to the sampler.
 
 ## Layout
 
@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`6`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`7`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -69,7 +69,18 @@ Layer scales are frequencies on the unit sphere. Octave counts are rounded to in
 
 Atmosphere, cloud, motion, tectonics, and climate keys live in the same registry. Rayleigh and Mie coefficients are stored in 1e-6 per meter. `atmosphereDensity` of 0 is an airless body. `rotationPeriod` is hours. Time itself is not a parameter: the explorer passes `timeSeconds` into the renderer. Tectonic sliders are plate count, continental fraction, activity, mountain height, rift depth, boundary warp, and hotspot count. Climate sliders are star distance, temperature offset, moisture, wind, and biome sharpness. Density and axial tilt are shared with the sky.
 
-`encodePlanetQuery` writes `v`, `seed`, and every other parameter that is not its default. `decodePlanetQuery` fills the rest from the registry and clamps. `planetParamsToJson` / `planetParamsFromJson` are the save and load format. Unknown keys, including the removed `noiseScale` and `octaves`, are ignored. `PLANET_PRESETS` is Earthlike, Highlands, and Archipelago. Applying a preset keeps the current seed.
+`encodePlanetQuery` writes `v`, `seed`, and every other parameter that is not its default. `decodePlanetQuery` fills the rest from the registry and clamps. `planetParamsToJson` / `planetParamsFromJson` are the save and load format. Unknown keys, including the removed `noiseScale` and `octaves`, are ignored. `PLANET_PRESETS` is Earthlike, Highlands, Archipelago, and Airless moon. Applying a preset keeps the current seed.
+
+Crater size is the rim-to-rim diameter in meters. If the minimum is above the maximum, generation swaps them. Density 0 generates no stamps, so the default Earthlike height field is unchanged. Density 1 is 2000 craters on the 50 km reference planet, scaled by `(radius / 50 km)^2`, and the list is capped at 8192. Age bias is the exponent on a uniform draw: below 1 produces more ancient craters, above 1 more fresh ones. Depth / diameter and rim height are ratios. Rim height is a fraction of the fresh depth, and older rims are worn down further.
+
+| key              | group   | range                  | default |
+| ---------------- | ------- | ---------------------- | ------- |
+| craterDensity    | Craters | 0 – 4, step 0.01       | 0       |
+| craterMinSize    | Craters | 50 – 20_000 m, step 10 | 400     |
+| craterMaxSize    | Craters | 200 – 200_000 m        | 12_000  |
+| craterAge        | Craters | 0.25 – 4, step 0.05    | 1       |
+| craterDepthRatio | Craters | 0.02 – 0.4, step 0.01  | 0.16    |
+| craterRim        | Craters | 0 – 1, step 0.01       | 0.2     |
 
 ## Noise
 
@@ -91,8 +102,8 @@ Fractal options are `octaves` (1–16, default 4), `lacunarity` (default 2), `ga
 `createPlanet(params)` returns a `Planet`. `Planet.sample(dir)` returns `{ height, seaRelativeHeight }`.
 
 - `dir` is a 3D direction. It is normalized before sampling, so the vector length does not matter. A zero vector throws.
-- Height is the layered terrain field at that unit direction: domain warp, a continent mask, ridged mountains gated by that mask, hills, and fine detail. The sample never uses latitude/longitude, so there is no seam at the antimeridian and no pinch at the poles. Amplitude is applied once, as the meter scale of the normalized layer sum.
-- `Planet.buildChunk(request)` samples that same field. Temperature, moisture, and biome are not on the sample yet.
+- Height is the tectonic shelf, then the layered detail, then feature stamps in `FEATURE_LAYERS` order. The sample never uses latitude/longitude, so there is no seam at the antimeridian and no pinch at the poles. Amplitude is applied once, as the meter scale of the normalized layer sum. `Planet.sample` is full detail: it does not fade stamps. Chunks pass their grid step and do.
+- `featureMask` is the strongest stamp coverage at that direction, in [0, 1]. The Craters debug channel draws it.
 
 ## Cube sphere
 
@@ -147,11 +158,51 @@ The renderer stacks stars, a directional sun, a hemisphere fill aimed at the sun
 
 Mean climate is a separate 32-cubemap. Temperature uses latitude relative to axial tilt, lapse rate, star distance, and atmosphere density. Moisture advects with a three-cell wind over the tectonic height. Crust, boundary class, and hotspot intensity come from the plate bake. Biome rules and palettes are data in `packages/engine/src/data`. The lit shader blends those palettes with slope and altitude.
 
+## Feature layers
+
+Height order, every sample and every chunk vertex:
+
+1. Tectonic shelf (`GlobalBake` height).
+2. Layered detail (`terrainHeight`), normalized into `amplitude`.
+3. `FEATURE_LAYERS`, ascending `order`. Each layer sees the height so far. `context.baseHeight` is the height before step 3, so a cut can erase another stamp without erasing the shelf.
+
+A layer is a `FeatureLayer` in `packages/engine/src/features/`:
+
+- `id`, `order` (unique; leave gaps of 100).
+- `generate(params)` returns a `FeatureIndex`: the seeded `stamps` and `query(direction, angularRadius, minInfluence?)`.
+- `applyHeight(direction, height, context, nearby)` returns the new height.
+- `applySurface`, optional, may replace biome and material. Later layers see the surface earlier layers already wrote.
+- `mask`, optional, returns coverage in [0, 1]. The pipeline stores the max on `PlanetSample.featureMask`.
+- `minQueryInfluence` and `cull`, optional, drop stamps a coarse chunk cannot show.
+
+`query` returns every stamp whose influence disk overlaps the spherical cap, and drops stamps below `minInfluence`. Directions are unit vectors. Influence is an angular radius in radians. `createSphereHash` is the shared index: small stamps sit in a fine cube grid, wide stamps in a coarse one, and a stamp wider than a hemisphere is on a short list every query reads.
+
+To add a layer without editing `sample.ts` or `chunk.ts`:
+
+1. Implement `FeatureLayer` in `packages/engine/src/features/<name>.ts`. Use `createSphereHash` unless the layer has a better index.
+2. Append it to `FEATURE_LAYERS` in `packages/engine/src/features/registry.ts`.
+3. Add sliders to `PLANET_PARAM_REGISTRY` and bump `PLANET_PARAMS_VERSION`. The explorer panel and the chunk cache key both follow the registry.
+4. A dedicated debug color is a new `DEBUG_CHANNEL_REGISTRY` entry. Height, biome, and material do not need one. The existing Craters channel already shows `featureMask`.
+
+Orders in use: craters `100`. Reserve `200` for volcanoes and `300` for canyons.
+
+### Craters
+
+`craterLayer` is the only layer so far. Stamps are a deterministic list from the crater parameters and the planet seed. Diameters are drawn from a differential power law with exponent 3 (cumulative counts fall as diameter^-2): many small, few large. Positions are uniform on the sphere. Ages are `u ^ craterAge` with 0 youngest and 1 oldest.
+
+A simple crater is a smooth bowl, a raised rim, and an ejecta blanket that falls to zero. The value and the radial derivative match at the center, the rim crest, and the ejecta edge. A crater whose diameter is at least `max(minSize * 6, maxSize * 0.28)` is complex: flat floor, central peak, then the wall up to the same rim. Older stamps are shallower, and their rims and blankets wear down first.
+
+Stamps apply oldest first. A newer crater at least 75% as wide as the bowl under it replaces that bowl, so two overlapping excavations do not add their depths. A smaller newer crater only dents the surface it hit, which leaves a fresh pit in an older floor. Inside the footprint the material shifts toward basalt and the biome toward bare rock, weighted by coverage.
+
+Chunks query the index once, for a cap that reaches the farthest corner, then each vertex filters that list. `Planet.sample` queries per direction and does not fade. A chunk fades a bowl that spans fewer than about 2.25 grid steps and resolves it by about 7 steps, widening the faint dimple so it does not alias as a one-vertex spike. Skirt depth grows with that fade-band error when density is above zero. The camera relief bound includes one maximum bowl plus its rim.
+
+The Airless moon preset turns atmosphere, clouds, oceans, and detail noise off (`strength` 0, so `amplitude` only scales the shader) and sets a high crater density on a flat oceanic shelf.
+
 ## Not a contract yet
 
 Do not invent these until the phase that needs them, and do not change them later without a note in `docs/PROGRESS.md`:
 
-- feature-layer interface
+- volcano, canyon, dune, and island-chain layers (use the feature interface above; do not fold them into the crater layer)
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 

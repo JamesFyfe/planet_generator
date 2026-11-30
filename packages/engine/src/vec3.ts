@@ -40,6 +40,11 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Great-circle angle in radians. Both vectors must already be unit length. */
+export function angularDistance(a: Vec3, b: Vec3): number {
+  return Math.acos(clamp(dot(a, b), -1, 1));
+}
+
 /** Hermite step. A zero-width window snaps to the upper edge. */
 export function smoothstep(edge0: number, edge1: number, value: number): number {
   const span = edge1 - edge0;

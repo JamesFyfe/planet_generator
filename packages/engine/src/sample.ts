@@ -1,4 +1,6 @@
 import { sampleClimate } from "./climate/bake";
+import { applyFeatureHeight, applyFeatureSurface } from "./features/compose";
+import type { SampleDetail } from "./features/compose";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
 import { terrainHeight } from "./terrain";
@@ -41,6 +43,8 @@ export interface PlanetSample {
   /** Weight of {@link biomeId}. The remainder is the secondary biome. */
   biomeWeight: number;
   materialId: number;
+  /** 0 outside feature stamps, approaching 1 in a fresh crater bowl. */
+  featureMask: number;
 }
 
 export interface SurfaceFrame {
@@ -78,14 +82,21 @@ function fieldsFor(params: PlanetParams, bake?: GlobalBake): GlobalBake {
 }
 
 /**
- * Tectonic shelf plus layered detail, in meters.
+ * Tectonic shelf, then layered detail, then feature stamps, in meters.
  * The shelf is the continent and the boundary belts. Layered noise stays
- * inside `amplitude` and is zero when relief is zero, so the bake is what
- * remains. Direction-only sampling keeps cube edges and poles seamless.
+ * inside `amplitude`. Stamps run in `FEATURE_LAYERS` order and are zero when
+ * every layer's list is empty. Direction-only sampling keeps cube edges and
+ * poles seamless.
  */
-function heightAt(params: PlanetParams, unitDir: Vec3, bake?: GlobalBake): number {
+function heightAt(
+  params: PlanetParams,
+  unitDir: Vec3,
+  bake?: GlobalBake,
+  detail?: SampleDetail,
+): number {
   const tectonic = fieldsFor(params, bake).sample(unitDir);
-  return tectonic.height + terrainHeight(params, unitDir);
+  const base = tectonic.height + terrainHeight(params, unitDir);
+  return applyFeatureHeight(params, unitDir, base, detail).height;
 }
 
 function assertRadius(radius: number): void {
@@ -94,14 +105,32 @@ function assertRadius(radius: number): void {
   }
 }
 
-export function sampleDirection(params: PlanetParams, dir: Vec3, bake?: GlobalBake): PlanetSample {
+export function sampleDirection(
+  params: PlanetParams,
+  dir: Vec3,
+  bake?: GlobalBake,
+  detail?: SampleDetail,
+): PlanetSample {
   const direction = normalize(dir);
   const fields = fieldsFor(params, bake);
   const tectonic = fields.sample(direction);
-  const height = tectonic.height + terrainHeight(params, direction);
-  const seaRelativeHeight = height - params.seaLevel;
+  const base = tectonic.height + terrainHeight(params, direction);
+  const featured = applyFeatureHeight(params, direction, base, detail);
+  const seaRelativeHeight = featured.height - params.seaLevel;
+  const climate = sampleClimate(params, direction, seaRelativeHeight);
+  const surface = applyFeatureSurface(
+    params,
+    direction,
+    {
+      biomeId: climate.biomeId,
+      secondaryBiomeId: climate.secondaryBiomeId,
+      biomeWeight: climate.biomeWeight,
+      materialId: climate.materialId,
+    },
+    detail,
+  );
   return {
-    height,
+    height: featured.height,
     seaRelativeHeight,
     plateId: tectonic.plateId,
     crust: tectonic.crust,
@@ -109,13 +138,20 @@ export function sampleDirection(params: PlanetParams, dir: Vec3, bake?: GlobalBa
     boundaryDistance: tectonic.boundaryDistance,
     uplift: tectonic.uplift,
     hotspot: tectonic.hotspot,
-    ...sampleClimate(params, direction, seaRelativeHeight),
+    ...climate,
+    ...surface,
+    featureMask: featured.featureMask,
   };
 }
 
-function displaced(params: PlanetParams, dir: Vec3, bake?: GlobalBake): Vec3 {
+function displaced(
+  params: PlanetParams,
+  dir: Vec3,
+  bake?: GlobalBake,
+  detail?: SampleDetail,
+): Vec3 {
   const direction = normalize(dir);
-  const height = heightAt(params, direction, bake);
+  const height = heightAt(params, direction, bake, detail);
   return scale(direction, 1 + height / params.radius);
 }
 
@@ -142,9 +178,18 @@ export function surfaceFrame(params: PlanetParams, dir: Vec3, bake?: GlobalBake)
   const aheadB = displaced(params, add(direction, scale(bitangent, NORMAL_EPSILON)), fields);
   const normal = normalize(cross(sub(aheadT, position), sub(aheadB, position)));
   const slope = Math.acos(clamp(dot(normal, direction), -1, 1));
+  const climate = sampleClimate(params, direction, sampled.seaRelativeHeight, slope);
+  const surface = applyFeatureSurface(params, direction, {
+    biomeId: climate.biomeId,
+    secondaryBiomeId: climate.secondaryBiomeId,
+    biomeWeight: climate.biomeWeight,
+    materialId: climate.materialId,
+  });
   const sample = {
     ...sampled,
-    ...sampleClimate(params, direction, sampled.seaRelativeHeight, slope),
+    ...climate,
+    ...surface,
+    featureMask: sampled.featureMask,
   };
   return { direction, position, normal, slope, sample };
 }
