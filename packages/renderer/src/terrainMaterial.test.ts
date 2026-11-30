@@ -31,6 +31,10 @@ describe("terrain material", () => {
     expect(shader.fragmentShader).toContain("sampleTriplanar");
     expect(shader.fragmentShader).toContain("smoothstep(0.28, 0.72, slopeAngle)");
     expect(shader.fragmentShader).toContain("uTriplanarMap");
+    expect(shader.fragmentShader).toContain("materialGlow");
+    expect(shader.fragmentShader).toContain(
+      "totalEmissiveRadiance += vec3(1.15, 0.32, 0.04) * materialGlow(vMaterialId);",
+    );
     expect(shader.uniforms.uTriplanarMap).toBe(terrain.uniforms.uTriplanarMap);
     expect(shader.uniforms.uCameraWorld).toBe(terrain.uniforms.uCameraWorld);
     terrain.material.dispose();

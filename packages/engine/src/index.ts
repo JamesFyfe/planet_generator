@@ -63,6 +63,7 @@ export {
   MAX_CRATER_COUNT,
   craterLayer,
 } from "./features/craters";
+export { VOLCANO_LAYER_ORDER, volcanoLayer } from "./features/volcanoes";
 export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
 
 export type { Prng } from "./prng";

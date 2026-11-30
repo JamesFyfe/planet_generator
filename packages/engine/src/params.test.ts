@@ -60,6 +60,11 @@ describe("planet parameter registry", () => {
       "craterAge",
       "craterDepthRatio",
       "craterRim",
+      "volcanicActivity",
+      "volcanoDensity",
+      "volcanoMaxHeight",
+      "calderaChance",
+      "lavaFlowLength",
     ]);
     expect(new Set(PLANET_PARAM_REGISTRY.map((param) => param.group))).toEqual(
       new Set([
@@ -76,6 +81,7 @@ describe("planet parameter registry", () => {
         "Tectonics",
         "Climate",
         "Craters",
+        "Volcanoes",
       ]),
     );
   });

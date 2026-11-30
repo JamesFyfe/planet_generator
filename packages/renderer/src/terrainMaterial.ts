@@ -40,6 +40,11 @@ vec3 paletteLookup(sampler2D tex, float count, float id) {
   return texture2D(tex, vec2(u, 0.5)).rgb;
 }
 
+float materialGlow(float id) {
+  float u = (floor(id + 0.5) + 0.5) / max(uMaterialCount, 1.0);
+  return texture2D(uMaterialPalette, vec2(u, 0.5)).a;
+}
+
 vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 normal, float tilesPerMeter) {
   vec3 blend = abs(normal);
   blend = pow(max(blend, vec3(0.0001)), vec3(4.0));
@@ -64,8 +69,11 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
     vec3 rock = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
     color = mix(biome, rock, 0.28);
     color = mix(color, vec3(0.45, 0.40, 0.36), smoothstep(0.28, 0.72, slopeAngle));
+    float glow = materialGlow(vMaterialId);
     float altitude = smoothstep(0.42, 0.9, clamp(seaHeight / max(uAmplitude, 1.0), 0.0, 1.0));
-    color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.8);
+    // Fresh lava stays hot on a summit. Other materials keep the snow line.
+    color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.8 * (1.0 - glow));
+    color = mix(color, vec3(0.78, 0.16, 0.03), glow * 0.86);
   }
   vec3 grain = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 90.0);
   vec3 macro = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 4500.0);
@@ -188,13 +196,21 @@ diffuseColor.rgb = terrainAlbedo(vSeaHeight, vSlope, vWorldPos, normalize(vWorld
     shader.fragmentShader,
     "#include <roughnessmap_fragment>",
     `#include <roughnessmap_fragment>
-roughnessFactor = mix(0.9, 0.72, smoothstep(0.28, 0.72, vSlope));`,
+roughnessFactor = mix(0.9, 0.72, smoothstep(0.28, 0.72, vSlope));
+roughnessFactor = mix(roughnessFactor, 0.38, materialGlow(vMaterialId));`,
     "roughnessmap_fragment",
   );
   // `irradiance` is declared by lights_fragment_begin for the standard
   // material. Adding here, before the indirect BRDF runs, lights a slope by
   // whether that point is on the day side. A normal facing away from the sun
   // still sees the bright sky, so a hill does not go black.
+  shader.fragmentShader = mustReplace(
+    shader.fragmentShader,
+    "#include <emissivemap_fragment>",
+    `#include <emissivemap_fragment>
+totalEmissiveRadiance += vec3(1.15, 0.32, 0.04) * materialGlow(vMaterialId);`,
+    "emissivemap_fragment",
+  );
   shader.fragmentShader = mustReplace(
     shader.fragmentShader,
     "#include <lights_fragment_begin>",
@@ -301,7 +317,7 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     metalness: 0,
     vertexColors: false,
   });
-  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v4";
+  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v5";
   cameraByMaterial.set(material, uniforms.uCameraWorld.value);
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);

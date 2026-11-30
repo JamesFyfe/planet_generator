@@ -37,6 +37,7 @@ export const DEBUG_CHANNEL_REGISTRY = [
   { id: "crust", label: "Crust", lit: false },
   { id: "hotspot", label: "Hotspots", lit: false },
   { id: "craters", label: "Craters", lit: false },
+  { id: "volcanoes", label: "Volcanoes", lit: false },
 ] as const satisfies readonly DebugChannelMeta[];
 
 export type DebugChannelId = (typeof DEBUG_CHANNEL_REGISTRY)[number]["id"];
@@ -275,6 +276,21 @@ function craterColor(mask: number): Rgb {
   return lerp(CRATER_EJECTA, CRATER_BOWL, (t - 0.5) / 0.5);
 }
 
+const VOLCANO_NONE: Rgb = [0.05, 0.05, 0.07];
+const VOLCANO_EXTINCT: Rgb = [0.45, 0.16, 0.1];
+const VOLCANO_ACTIVE: Rgb = [1, 0.78, 0.28];
+
+/**
+ * The volcano layer writes extinct cones into the low half of the shared
+ * feature mask and erupting cones and flows into the high half.
+ */
+function volcanoColor(mask: number): Rgb {
+  const t = clamp(mask, 0, 1);
+  if (t < 0.02) return VOLCANO_NONE;
+  if (t < 0.52) return lerp(VOLCANO_NONE, VOLCANO_EXTINCT, t / 0.52);
+  return lerp([0.9, 0.32, 0.06], VOLCANO_ACTIVE, (t - 0.52) / 0.48);
+}
+
 export function colorForChannel(
   channel: DebugChannelId,
   params: PlanetParams,
@@ -315,6 +331,8 @@ export function colorForChannel(
       return hotspotColor(sample);
     case "craters":
       return craterColor(sample.featureMask);
+    case "volcanoes":
+      return volcanoColor(sample.featureMask);
     default: {
       const unknown: never = channel;
       throw new Error(`Unknown debug channel "${String(unknown)}"`);

@@ -147,3 +147,15 @@ Screenshots, moon preset, seed 4: `docs/screenshots/phase-7/moon-orbit-terrain.p
 **Known issues.** `Planet.sample` and a coarse chunk disagree on purpose where the fade is active. A one-level LOD gap can still show a shallow version of a bowl beside the resolved one; skirts cover the seam, they do not morph it. The flat crust makes the existing chunk-edge lighting seams easier to see than they are on a noisy continent. The first chunk in a worker still pays for the plate bake, and now also for the stamp list. On this machine the moon at seed 4 built chunks in about 14–23 ms on average (42 ms while the first orbit filled), with max LOD 3 from orbit, 6 on approach, and 8 near the ground.
 
 **Next.** Phase 7b volcanoes on the same interface, at order 200, using the plate bake for hotspots and boundaries.
+
+## 2026-11-29 — Phase 7b volcanoes
+
+**Changed.** `PlanetParams` is version 8. Volcanoes are a `FeatureLayer` at order 200. The interface is unchanged. Stamps are placed only from the plate model: subduction arcs on the overriding plate, in the same 0.04–0.28 rad lobe as the tectonic arc; low shields on ocean ridges; hotspot chains that step along plate velocity, youngest on the plume and worn down at the tail. `hotspotCount` stays the tectonic slider, so the hotspot field and the chains are one list. Stratovolcanoes are steep cones and shields are broad. Summit craters and calderas meet the flank with a flat derivative. Erupting edifices add a downslope channel. The cone is basalt. Fresh lava, including an active crater, is material `lava`, and that row's emissive flag is the palette alpha the terrain shader glows. Density 0 leaves the previous height field unchanged. The Volcanoes debug channel reads `featureMask`: dim rust is extinct, bright yellow is erupting. The Lava world preset drops detail noise, lowers sea level under the basins, and turns the volcano sliders up.
+
+Screenshots, seed 5: `docs/screenshots/phase-7/lava-orbit-terrain.png`, `lava-orbit-volcanoes.png`, `lava-orbit-boundaries.png`, `lava-close-terrain.png`, `lava-close-volcanoes.png`, `lava-chain-close-terrain.png`, `earth-chain-orbit-terrain.png`, `earth-chain-orbit-volcanoes.png`, `earth-chain-orbit-hotspots.png`.
+
+**Unfinished.** No canyons, dunes, or island chains beyond the hotspot trails. Craters and volcanoes share `featureMask`, so the two debug views mix where both densities are above zero.
+
+**Known issues.** `Planet.sample` and a coarse chunk disagree on purpose where the LOD fade is active. The first chunk in a worker still pays for the plate bake, the stamp list, and the downslope walks. An arc can gap where the warp pull fails the boundary-pair check. Ridge shields are low and often stay under an Earthlike sea. On the lava preset the wide shore band paints the dry basins blue, so the cones read as the high ground and the glow.
+
+**Next.** Phase 7c canyons at order 300.

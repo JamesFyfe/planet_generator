@@ -8,13 +8,20 @@ export interface MaterialDef {
   index: number;
   label: string;
   color: readonly [number, number, number];
+  /**
+   * 0–1 glow. The material palette stores this in alpha so the terrain
+   * shader can emit without a second attribute. Fresh lava is the only
+   * material that is lit from inside.
+   */
+  emissive: number;
 }
 
 export const MATERIALS = [
-  { id: "basalt", index: 0, label: "Basalt", color: [0.22, 0.24, 0.3] },
-  { id: "granite", index: 1, label: "Granite", color: [0.64, 0.56, 0.52] },
-  { id: "sedimentary", index: 2, label: "Sedimentary", color: [0.74, 0.64, 0.42] },
-  { id: "volcanic", index: 3, label: "Volcanic", color: [0.38, 0.16, 0.12] },
+  { id: "basalt", index: 0, label: "Basalt", color: [0.22, 0.24, 0.3], emissive: 0 },
+  { id: "granite", index: 1, label: "Granite", color: [0.64, 0.56, 0.52], emissive: 0 },
+  { id: "sedimentary", index: 2, label: "Sedimentary", color: [0.74, 0.64, 0.42], emissive: 0 },
+  { id: "volcanic", index: 3, label: "Volcanic", color: [0.38, 0.16, 0.12], emissive: 0 },
+  { id: "lava", index: 4, label: "Fresh lava", color: [0.95, 0.28, 0.05], emissive: 1 },
 ] as const satisfies readonly MaterialDef[];
 
 export type MaterialId = (typeof MATERIALS)[number]["id"];
@@ -25,6 +32,7 @@ export const MATERIAL_BASALT = 0;
 export const MATERIAL_GRANITE = 1;
 export const MATERIAL_SEDIMENTARY = 2;
 export const MATERIAL_VOLCANIC = 3;
+export const MATERIAL_LAVA = 4;
 
 const MATERIAL_BY_INDEX = new Map<number, (typeof MATERIALS)[number]>(
   MATERIALS.map((material) => [material.index, material]),
@@ -43,7 +51,7 @@ export function materialPaletteRgba(): Uint8Array {
     data[offset] = Math.round(material.color[0] * 255);
     data[offset + 1] = Math.round(material.color[1] * 255);
     data[offset + 2] = Math.round(material.color[2] * 255);
-    data[offset + 3] = 255;
+    data[offset + 3] = Math.round(Math.min(1, Math.max(0, material.emissive)) * 255);
   }
   return data;
 }

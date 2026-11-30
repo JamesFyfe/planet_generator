@@ -57,8 +57,8 @@ function along(angle: number): Vec3 {
 }
 
 describe("feature layers", () => {
-  it("lists craters first and keeps orders unique", () => {
-    expect(FEATURE_LAYERS.map((layer) => layer.id)).toEqual(["craters"]);
+  it("lists craters then volcanoes and keeps orders unique", () => {
+    expect(FEATURE_LAYERS.map((layer) => layer.id)).toEqual(["craters", "volcanoes"]);
     const orders = FEATURE_LAYERS.map((layer) => layer.order);
     expect(orders).toEqual([...orders].sort((a, b) => a - b));
     expect(new Set(orders).size).toBe(orders.length);

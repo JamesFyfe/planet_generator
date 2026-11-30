@@ -104,6 +104,7 @@ describe("presets", () => {
       "highlands",
       "archipelago",
       "moon",
+      "lava",
     ]);
     for (const preset of PLANET_PRESETS) {
       expect(preset.label.length).toBeGreaterThan(0);
@@ -142,6 +143,16 @@ describe("presets", () => {
     expect(matchingPlanetPreset(airless)?.id).toBe("moon");
     expect(airless.atmosphereDensity).toBe(0);
     expect(airless.craterDensity).toBeGreaterThan(1);
+    expect(airless.volcanoDensity).toBe(0);
     expect(airless.seed).toBe(42);
+    const lava = PLANET_PRESETS.find((preset) => preset.id === "lava");
+    if (!lava) throw new Error("missing lava preset");
+    const molten = applyPlanetPreset(current, lava);
+    expect(matchingPlanetPreset(molten)?.id).toBe("lava");
+    expect(molten.volcanoDensity).toBeGreaterThan(1);
+    expect(molten.volcanicActivity).toBeGreaterThan(1);
+    expect(molten.hotspotCount).toBeGreaterThan(applied.hotspotCount);
+    expect(molten.lavaFlowLength).toBeGreaterThan(10_000);
+    expect(molten.continentStrength).toBe(0);
   });
 });

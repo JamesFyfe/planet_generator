@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`7`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`8`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -69,7 +69,7 @@ Layer scales are frequencies on the unit sphere. Octave counts are rounded to in
 
 Atmosphere, cloud, motion, tectonics, and climate keys live in the same registry. Rayleigh and Mie coefficients are stored in 1e-6 per meter. `atmosphereDensity` of 0 is an airless body. `rotationPeriod` is hours. Time itself is not a parameter: the explorer passes `timeSeconds` into the renderer. Tectonic sliders are plate count, continental fraction, activity, mountain height, rift depth, boundary warp, and hotspot count. Climate sliders are star distance, temperature offset, moisture, wind, and biome sharpness. Density and axial tilt are shared with the sky.
 
-`encodePlanetQuery` writes `v`, `seed`, and every other parameter that is not its default. `decodePlanetQuery` fills the rest from the registry and clamps. `planetParamsToJson` / `planetParamsFromJson` are the save and load format. Unknown keys, including the removed `noiseScale` and `octaves`, are ignored. `PLANET_PRESETS` is Earthlike, Highlands, Archipelago, and Airless moon. Applying a preset keeps the current seed.
+`encodePlanetQuery` writes `v`, `seed`, and every other parameter that is not its default. `decodePlanetQuery` fills the rest from the registry and clamps. `planetParamsToJson` / `planetParamsFromJson` are the save and load format. Unknown keys, including the removed `noiseScale` and `octaves`, are ignored. `PLANET_PRESETS` is Earthlike, Highlands, Archipelago, Airless moon, and Lava world. Applying a preset keeps the current seed.
 
 Crater size is the rim-to-rim diameter in meters. If the minimum is above the maximum, generation swaps them. Density 0 generates no stamps, so the default Earthlike height field is unchanged. Density 1 is 2000 craters on the 50 km reference planet, scaled by `(radius / 50 km)^2`, and the list is capped at 8192. Age bias is the exponent on a uniform draw: below 1 produces more ancient craters, above 1 more fresh ones. Depth / diameter and rim height are ratios. Rim height is a fraction of the fresh depth, and older rims are worn down further.
 
@@ -81,6 +81,16 @@ Crater size is the rim-to-rim diameter in meters. If the minimum is above the ma
 | craterAge        | Craters | 0.25 – 4, step 0.05    | 1       |
 | craterDepthRatio | Craters | 0.02 – 0.4, step 0.01  | 0.16    |
 | craterRim        | Craters | 0 – 1, step 0.01       | 0.2     |
+
+Volcano density 0 generates no stamps, so the default Earthlike height field is unchanged. Activity biases ages: 0 is mostly extinct and eroded, 2 is mostly young and erupting. Maximum height is the fresh cone, in meters. Caldera chance is the fraction of edifices with a wide summit crater; the rest may still have a small crater. Lava flow length is meters. Hotspot chains use the existing tectonic `hotspotCount`, so the hotspot field and the chains are the same plumes.
+
+| key              | group     | range                    | default |
+| ---------------- | --------- | ------------------------ | ------- |
+| volcanicActivity | Volcanoes | 0 – 2, step 0.05         | 1       |
+| volcanoDensity   | Volcanoes | 0 – 4, step 0.01         | 0       |
+| volcanoMaxHeight | Volcanoes | 100 – 12_000 m, step 100 | 4_500   |
+| calderaChance    | Volcanoes | 0 – 1, step 0.01         | 0.3     |
+| lavaFlowLength   | Volcanoes | 0 – 80_000 m, step 500   | 14_000  |
 
 ## Noise
 
@@ -103,7 +113,7 @@ Fractal options are `octaves` (1–16, default 4), `lacunarity` (default 2), `ga
 
 - `dir` is a 3D direction. It is normalized before sampling, so the vector length does not matter. A zero vector throws.
 - Height is the tectonic shelf, then the layered detail, then feature stamps in `FEATURE_LAYERS` order. The sample never uses latitude/longitude, so there is no seam at the antimeridian and no pinch at the poles. Amplitude is applied once, as the meter scale of the normalized layer sum. `Planet.sample` is full detail: it does not fade stamps. Chunks pass their grid step and do.
-- `featureMask` is the strongest stamp coverage at that direction, in [0, 1]. The Craters debug channel draws it.
+- `featureMask` is the strongest stamp coverage at that direction, in [0, 1]. The Craters channel draws it as bowl coverage. The Volcanoes channel draws the same slot in two bands: dim rust is an extinct cone, bright yellow is erupting or a lava flow. The bands only mix where a crater and a volcano actually overlap.
 
 ## Cube sphere
 
@@ -182,13 +192,13 @@ To add a layer without editing `sample.ts` or `chunk.ts`:
 1. Implement `FeatureLayer` in `packages/engine/src/features/<name>.ts`. Use `createSphereHash` unless the layer has a better index.
 2. Append it to `FEATURE_LAYERS` in `packages/engine/src/features/registry.ts`.
 3. Add sliders to `PLANET_PARAM_REGISTRY` and bump `PLANET_PARAMS_VERSION`. The explorer panel and the chunk cache key both follow the registry.
-4. A dedicated debug color is a new `DEBUG_CHANNEL_REGISTRY` entry. Height, biome, and material do not need one. The existing Craters channel already shows `featureMask`.
+4. A dedicated debug color is a new `DEBUG_CHANNEL_REGISTRY` entry. Height, biome, and material do not need one. Craters and Volcanoes both read `featureMask`. Volcano coverage is split into an extinct band below 0.5 and an erupting band above it.
 
-Orders in use: craters `100`. Reserve `200` for volcanoes and `300` for canyons.
+Orders in use: craters `100`, volcanoes `200`. Reserve `300` for canyons.
 
 ### Craters
 
-`craterLayer` is the only layer so far. Stamps are a deterministic list from the crater parameters and the planet seed. Diameters are drawn from a differential power law with exponent 3 (cumulative counts fall as diameter^-2): many small, few large. Positions are uniform on the sphere. Ages are `u ^ craterAge` with 0 youngest and 1 oldest.
+`craterLayer` stamps are a deterministic list from the crater parameters and the planet seed. Diameters are drawn from a differential power law with exponent 3 (cumulative counts fall as diameter^-2): many small, few large. Positions are uniform on the sphere. Ages are `u ^ craterAge` with 0 youngest and 1 oldest.
 
 A simple crater is a smooth bowl, a raised rim, and an ejecta blanket that falls to zero. The value and the radial derivative match at the center, the rim crest, and the ejecta edge. A crater whose diameter is at least `max(minSize * 6, maxSize * 0.28)` is complex: flat floor, central peak, then the wall up to the same rim. Older stamps are shallower, and their rims and blankets wear down first.
 
@@ -196,13 +206,29 @@ Stamps apply oldest first. A newer crater at least 75% as wide as the bowl under
 
 Chunks query the index once, for a cap that reaches the farthest corner, then each vertex filters that list. `Planet.sample` queries per direction and does not fade. A chunk fades a bowl that spans fewer than about 2.25 grid steps and resolves it by about 7 steps, widening the faint dimple so it does not alias as a one-vertex spike. Skirt depth grows with that fade-band error when density is above zero. The camera relief bound includes one maximum bowl plus its rim.
 
-The Airless moon preset turns atmosphere, clouds, oceans, and detail noise off (`strength` 0, so `amplitude` only scales the shader) and sets a high crater density on a flat oceanic shelf.
+The Airless moon preset turns atmosphere, clouds, oceans, and detail noise off (`strength` 0, so `amplitude` only scales the shader) and sets a high crater density on a flat oceanic shelf. It also sets volcano density and activity to 0.
+
+### Volcanoes
+
+`volcanoLayer` is order 200. The `FeatureLayer` interface is unchanged. Stamps are not scattered on the sphere. `generate` rebuilds the plate model and keeps a site only when the plate data puts it in one of three places:
+
+- Subduction arcs sit on the overriding plate, in the same 0.04–0.28 rad lobe as the tectonic arc uplift. Continent-continent collisions get no volcanoes.
+- Ocean-ocean ridges (`BoundaryKind.ridge`) get low shields on the boundary. Continental rifts do not.
+- Each tectonic hotspot grows a chain. The head sits on the plume. Older edifices step along the plate-velocity vector, so the chain trails with the plate. Age increases with distance from the hotspot, and the tail is a low eroded island or seamount. `hotspotCount` stays the tectonic slider so the hotspot field and the chains are one list.
+
+A stratovolcano is a steep cone (`steep` 2.35). A shield holds its height out toward a wide base (`steep` 0.72). A summit crater or caldera is a smooth pit whose lip and the outer base both have a flat derivative, so the profile does not step. Age lowers the peak, widens the base, and fills the crater. Activity 0 biases the field old; activity 2 biases it young.
+
+Erupting edifices walk downhill on the pre-feature height (tectonic shelf plus layered detail) and lay a channel: a low centerline between levees, zero at the toe. The channel is a height change and a material change. The cone is dark basalt. Fresh lava, including an active crater lake, is material `lava`. That row's `emissive` flag is stored in the material palette alpha. The terrain shader adds emission from that alpha and skips the snow line, so a flow stays hot on a summit and on the night side.
+
+Chunks fade a cone narrower than about 2.25 grid steps and resolve it by about 7, widening the faint swell so it does not alias as a spike. `Planet.sample` stays full detail. Overlapping cones take the higher displacement rather than adding, which keeps a shared flank continuous. The camera relief bound includes `volcanoMaxHeight` when density is above zero.
+
+The Lava world preset turns detail noise off, drops sea level below the ocean basins, and turns the volcano sliders up so arcs, ridge shields, and hotspot chains are the relief.
 
 ## Not a contract yet
 
 Do not invent these until the phase that needs them, and do not change them later without a note in `docs/PROGRESS.md`:
 
-- volcano, canyon, dune, and island-chain layers (use the feature interface above; do not fold them into the crater layer)
+- canyon, dune, and other island-chain layers beyond the hotspot trails above (use the feature interface; do not fold them into the volcano layer)
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 

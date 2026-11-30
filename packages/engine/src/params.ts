@@ -1,4 +1,4 @@
-export const PLANET_PARAMS_VERSION = 7;
+export const PLANET_PARAMS_VERSION = 8;
 
 export interface ParamMeta {
   key: string;
@@ -28,6 +28,9 @@ export interface ParamMeta {
  * Version 7 adds craters. Size is the rim-to-rim diameter in meters.
  * Depth / diameter and rim height are ratios. Age bias below 1 seeds more
  * ancient, shallow craters. Density 0 leaves the height field unchanged.
+ * Version 8 adds volcanoes. Density 0 leaves the height field unchanged.
+ * Hotspot chains use the existing tectonic hotspot count, so the hotspot
+ * field and the chains stay one list. Heights are meters.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -470,6 +473,51 @@ export const PLANET_PARAM_REGISTRY = [
     default: 0.2,
     step: 0.01,
     group: "Craters",
+  },
+  {
+    key: "volcanicActivity",
+    label: "Activity",
+    min: 0,
+    max: 2,
+    default: 1,
+    step: 0.05,
+    group: "Volcanoes",
+  },
+  {
+    key: "volcanoDensity",
+    label: "Density",
+    min: 0,
+    max: 4,
+    default: 0,
+    step: 0.01,
+    group: "Volcanoes",
+  },
+  {
+    key: "volcanoMaxHeight",
+    label: "Maximum height (m)",
+    min: 100,
+    max: 12_000,
+    default: 4_500,
+    step: 100,
+    group: "Volcanoes",
+  },
+  {
+    key: "calderaChance",
+    label: "Caldera chance",
+    min: 0,
+    max: 1,
+    default: 0.3,
+    step: 0.01,
+    group: "Volcanoes",
+  },
+  {
+    key: "lavaFlowLength",
+    label: "Lava flow length (m)",
+    min: 0,
+    max: 80_000,
+    default: 14_000,
+    step: 500,
+    group: "Volcanoes",
   },
 ] as const satisfies readonly ParamMeta[];
 
