@@ -1,4 +1,4 @@
-export const PLANET_PARAMS_VERSION = 6;
+export const PLANET_PARAMS_VERSION = 7;
 
 export interface ParamMeta {
   key: string;
@@ -25,6 +25,9 @@ export interface ParamMeta {
  * that bake; the layered noise stays as detail on top of the shelf.
  * Version 6 adds climate. Density and axial tilt are shared with the
  * atmosphere: they change both the sky and the biome field.
+ * Version 7 adds craters. Size is the rim-to-rim diameter in meters.
+ * Depth / diameter and rim height are ratios. Age bias below 1 seeds more
+ * ancient, shallow craters. Density 0 leaves the height field unchanged.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -413,6 +416,60 @@ export const PLANET_PARAM_REGISTRY = [
     default: 2,
     step: 0.05,
     group: "Climate",
+  },
+  {
+    key: "craterDensity",
+    label: "Density",
+    min: 0,
+    max: 4,
+    default: 0,
+    step: 0.01,
+    group: "Craters",
+  },
+  {
+    key: "craterMinSize",
+    label: "Minimum size (m)",
+    min: 50,
+    max: 20_000,
+    default: 400,
+    step: 10,
+    group: "Craters",
+  },
+  {
+    key: "craterMaxSize",
+    label: "Maximum size (m)",
+    min: 200,
+    max: 200_000,
+    default: 12_000,
+    step: 100,
+    group: "Craters",
+  },
+  {
+    key: "craterAge",
+    label: "Age bias",
+    min: 0.25,
+    max: 4,
+    default: 1,
+    step: 0.05,
+    group: "Craters",
+  },
+  {
+    key: "craterDepthRatio",
+    label: "Depth / diameter",
+    min: 0.02,
+    max: 0.4,
+    default: 0.16,
+    step: 0.01,
+    group: "Craters",
+  },
+  {
+    key: "craterRim",
+    label: "Rim height",
+    min: 0,
+    max: 1,
+    default: 0.2,
+    step: 0.01,
+    group: "Craters",
   },
 ] as const satisfies readonly ParamMeta[];
 

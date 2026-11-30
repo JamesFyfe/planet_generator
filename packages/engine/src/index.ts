@@ -54,6 +54,16 @@ export {
   planetParamsToJson,
 } from "./settings";
 export { PLANET_PRESETS, applyPlanetPreset, matchingPlanetPreset, planetPreset } from "./presets";
+export { FEATURE_LAYERS } from "./features/registry";
+export { createSphereHash } from "./features/sphereHash";
+export {
+  CRATER_LAYER_ORDER,
+  CRATER_REFERENCE_COUNT,
+  CRATER_SIZE_EXPONENT,
+  MAX_CRATER_COUNT,
+  craterLayer,
+} from "./features/craters";
+export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
 
 export type { Prng } from "./prng";
 export type { ParamMeta, PlanetParamKey, PlanetParams } from "./params";
@@ -67,3 +77,12 @@ export type { ChunkData, ChunkRequest } from "./chunk";
 export type { BakeSample, GlobalBake, GlobalBakePayload } from "./tectonics/bake";
 export type { BoundaryClass, Hotspot, Plate } from "./tectonics/plates";
 export type { ChunkLodScore, ChunkPlan, LodSelectionInput } from "./lod";
+export type {
+  FeatureHeightContext,
+  FeatureIndex,
+  FeatureLayer,
+  FeatureOverride,
+  FeatureStamp,
+  FeatureSurface,
+  FeatureSurfaceContext,
+} from "./features/layer";

@@ -36,6 +36,7 @@ export const DEBUG_CHANNEL_REGISTRY = [
   { id: "uplift", label: "Uplift", lit: false },
   { id: "crust", label: "Crust", lit: false },
   { id: "hotspot", label: "Hotspots", lit: false },
+  { id: "craters", label: "Craters", lit: false },
 ] as const satisfies readonly DebugChannelMeta[];
 
 export type DebugChannelId = (typeof DEBUG_CHANNEL_REGISTRY)[number]["id"];
@@ -264,6 +265,16 @@ function slopeColor(slope: number): Rgb {
   return lerp(SLOPE_FLAT, SLOPE_STEEP, slope / SLOPE_RAMP_RADIANS);
 }
 
+const CRATER_NONE: Rgb = [0.07, 0.08, 0.1];
+const CRATER_EJECTA: Rgb = [0.75, 0.42, 0.18];
+const CRATER_BOWL: Rgb = [0.98, 0.93, 0.72];
+
+function craterColor(mask: number): Rgb {
+  const t = clamp(mask, 0, 1);
+  if (t < 0.5) return lerp(CRATER_NONE, CRATER_EJECTA, t / 0.5);
+  return lerp(CRATER_EJECTA, CRATER_BOWL, (t - 0.5) / 0.5);
+}
+
 export function colorForChannel(
   channel: DebugChannelId,
   params: PlanetParams,
@@ -302,6 +313,8 @@ export function colorForChannel(
       return crustColor(sample.crust);
     case "hotspot":
       return hotspotColor(sample);
+    case "craters":
+      return craterColor(sample.featureMask);
     default: {
       const unknown: never = channel;
       throw new Error(`Unknown debug channel "${String(unknown)}"`);

@@ -25,7 +25,8 @@ function presetValues(overrides: Partial<PlanetPresetValues> = {}): PlanetPreset
  * Looks that change the plate field as well as the detail noise.
  * Seed stays with the caller so the same planet can be restyled.
  * Continents come from the plate bake, so a preset that only retunes the
- * noise leaves the coastline where it was.
+ * noise leaves the coastline where it was. The airless moon turns detail
+ * noise off so the crater stamps are the relief.
  */
 export const PLANET_PRESETS = [
   {
@@ -87,6 +88,39 @@ export const PLANET_PRESETS = [
       mountainHeight: 400,
       riftDepth: 120,
       boundaryWarp: 0.7,
+    }),
+  },
+  {
+    id: "moon",
+    label: "Airless moon",
+    summary: "No air or ocean. Craters are the relief on a quiet, dry crust.",
+    values: presetValues({
+      amplitude: 14_000,
+      seaLevel: -9_000,
+      continentStrength: 0,
+      mountainStrength: 0,
+      hillStrength: 0,
+      detailStrength: 0,
+      warpStrength: 0,
+      atmosphereDensity: 0,
+      cloudDensity: 0,
+      cloudCoverage: 0,
+      plateCount: 2,
+      continentalFraction: 0,
+      tectonicActivity: 0,
+      mountainHeight: 0,
+      riftDepth: 0,
+      hotspotCount: 0,
+      axialTilt: 18,
+      starDistance: 1.2,
+      temperatureOffset: -4,
+      globalMoisture: 0.04,
+      craterDensity: 2.6,
+      craterMinSize: 350,
+      craterMaxSize: 16_000,
+      craterAge: 0.45,
+      craterDepthRatio: 0.17,
+      craterRim: 0.22,
     }),
   },
 ] as const satisfies readonly PlanetPreset[];

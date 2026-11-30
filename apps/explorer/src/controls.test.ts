@@ -30,6 +30,7 @@ describe("controlsFromRegistry", () => {
       "Motion",
       "Tectonics",
       "Climate",
+      "Craters",
     ]);
   });
 });

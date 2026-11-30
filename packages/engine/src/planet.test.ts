@@ -102,6 +102,7 @@ describe("sample(dir)", () => {
         "boundaryDistance": 0.0757851783931255,
         "continentality": 0.2846341729164127,
         "crust": 1,
+        "featureMask": 0,
         "height": 191.5180687648201,
         "hotspot": 0,
         "materialId": 1,
@@ -438,6 +439,7 @@ describe("debug channels", () => {
       "uplift",
       "crust",
       "hotspot",
+      "craters",
     ]);
     expect(isDebugChannelId("height")).toBe(true);
     expect(isDebugChannelId("biome")).toBe(true);
@@ -496,5 +498,6 @@ function landSample(seaRelativeHeight: number): PlanetSample {
     secondaryBiomeId: 0,
     biomeWeight: 1,
     materialId: 0,
+    featureMask: 0,
   };
 }

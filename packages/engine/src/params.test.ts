@@ -54,6 +54,12 @@ describe("planet parameter registry", () => {
       "globalMoisture",
       "windStrength",
       "biomeSharpness",
+      "craterDensity",
+      "craterMinSize",
+      "craterMaxSize",
+      "craterAge",
+      "craterDepthRatio",
+      "craterRim",
     ]);
     expect(new Set(PLANET_PARAM_REGISTRY.map((param) => param.group))).toEqual(
       new Set([
@@ -69,6 +75,7 @@ describe("planet parameter registry", () => {
         "Motion",
         "Tectonics",
         "Climate",
+        "Craters",
       ]),
     );
   });

@@ -57,6 +57,7 @@ export function colorChunk(
       secondaryBiomeId: chunk.biomeSecondary[index] ?? 0,
       biomeWeight: chunk.biomeWeight[index] ?? 1,
       materialId: chunk.materialId[index] ?? 0,
+      featureMask: chunk.featureMask[index] ?? 0,
     };
     const rgb = colorForChannel(
       channel,
