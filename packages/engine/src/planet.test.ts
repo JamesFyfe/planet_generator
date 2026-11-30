@@ -96,23 +96,23 @@ describe("sample(dir)", () => {
     expect(createPlanet(defaultPlanetParams()).sample({ x: 0.2, y: -0.4, z: 0.5 }))
       .toMatchInlineSnapshot(`
       {
-        "biomeId": 1,
-        "biomeWeight": 0.35,
+        "biomeId": 11,
+        "biomeWeight": 1,
         "boundary": 4,
-        "boundaryDistance": 0.016544163962826125,
-        "continentality": 0.8323000192642213,
+        "boundaryDistance": 0.0757851783931255,
+        "continentality": 0.2846341729164127,
         "crust": 1,
-        "height": 6138.816408608571,
+        "height": 191.5180687648201,
         "hotspot": 0,
         "materialId": 1,
-        "moisture": 0.0020369435381144335,
-        "oceanDistance": 17916.894726562503,
-        "plateId": 10,
-        "rainfall": 0.000059550454316195244,
-        "seaRelativeHeight": 6138.816408608571,
-        "secondaryBiomeId": 2,
-        "temperature": -22.676451496196183,
-        "uplift": 5903.24966796875,
+        "moisture": 0.31171497055329345,
+        "oceanDistance": 3436.116796875005,
+        "plateId": 7,
+        "rainfall": 0.08791220800849238,
+        "seaRelativeHeight": 191.5180687648201,
+        "secondaryBiomeId": 5,
+        "temperature": 15.980987712788192,
+        "uplift": -44.04867946624756,
         "windX": -0.9258295834048063,
         "windY": -0.37663617304595737,
         "windZ": 0.031381135189450834,
@@ -211,9 +211,10 @@ describe("sample(dir)", () => {
     // 1e-3 on the cube is a short step on the sphere. A lat/long or face-UV
     // seam jumps by a large fraction of the amplitude instead of a few meters.
     const delta = 1e-3;
-    // The plate bake is bilinear, so a cube-edge step can be a few tens of
-    // meters on top of the continuous detail noise.
-    const tolerance = 180;
+    // The plate bake is bilinear, and the range belt plus the detail noise
+    // can change by a few hundred meters across this step. A face seam jumps
+    // by a large fraction of the shelf instead.
+    const tolerance = 450;
     for (const seed of [1, 42]) {
       const planet = createPlanet(withParams({ seed }));
       for (const [left, right] of edgeStraddles(delta)) {

@@ -260,7 +260,12 @@ export function createPlateModel(params: PlanetParams): PlateModel {
   };
 }
 
-const warpScratch = { x: 0, y: 0, z: 0 };
+const warpLow = { x: 0, y: 0, z: 0 };
+const warpHigh = { x: 0, y: 0, z: 0 };
+
+/** Second octave, in cycles around the sphere, so borders jag instead of bowing. */
+const WARP_FINE_FREQUENCY = 7.5;
+const WARP_FINE_GAIN = 0.42;
 
 /** Domain-warp a unit direction into `out`. Amount 0 leaves the point unchanged. */
 export function warpDirection(seed: number, dir: Vec3, amount: number, out: Vec3): void {
@@ -270,15 +275,20 @@ export function warpDirection(seed: number, dir: Vec3, amount: number, out: Vec3
     out.z = dir.z;
     return;
   }
+  domainWarp(seed, dir.x, dir.y, dir.z, { amplitude: amount, frequency: WARP_FREQUENCY }, warpLow);
   domainWarp(
-    seed,
+    (seed + 0x9e3779b1) >>> 0,
     dir.x,
     dir.y,
     dir.z,
-    { amplitude: amount, frequency: WARP_FREQUENCY },
-    warpScratch,
+    { amplitude: amount * WARP_FINE_GAIN, frequency: WARP_FINE_FREQUENCY },
+    warpHigh,
   );
-  const len = Math.hypot(warpScratch.x, warpScratch.y, warpScratch.z);
+  // Each warp returns the point plus its own displacement. Keep both.
+  const x = warpLow.x + warpHigh.x - dir.x;
+  const y = warpLow.y + warpHigh.y - dir.y;
+  const z = warpLow.z + warpHigh.z - dir.z;
+  const len = Math.hypot(x, y, z);
   if (len < 1e-8) {
     out.x = dir.x;
     out.y = dir.y;
@@ -286,9 +296,9 @@ export function warpDirection(seed: number, dir: Vec3, amount: number, out: Vec3
     return;
   }
   const inv = 1 / len;
-  out.x = warpScratch.x * inv;
-  out.y = warpScratch.y * inv;
-  out.z = warpScratch.z * inv;
+  out.x = x * inv;
+  out.y = y * inv;
+  out.z = z * inv;
 }
 
 /**

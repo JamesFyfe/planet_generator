@@ -19,6 +19,8 @@ import {
 const FRAGMENT_HOOKS = /* glsl */ `
 uniform float uAmplitude;
 uniform float uRadius;
+uniform vec3 uSunDirection;
+uniform float uAtmosphereDensity;
 uniform sampler2D uTriplanarMap;
 uniform sampler2D uBiomePalette;
 uniform sampler2D uMaterialPalette;
@@ -76,6 +78,10 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
 export interface TerrainReliefUniforms {
   uAmplitude: IUniform<number>;
   uRadius: IUniform<number>;
+  /** Unit vector from the planet center toward the sun. */
+  uSunDirection: IUniform<Vector3>;
+  /** 0 is airless. Day-side sky fill scales with this. */
+  uAtmosphereDensity: IUniform<number>;
   /** Planet-centered camera, meters. Added back onto the camera-relative vertex. */
   uCameraWorld: IUniform<Vector3>;
   uTriplanarMap: IUniform<DataTexture>;
@@ -119,6 +125,8 @@ export function applyTerrainShader(
 ): void {
   shader.uniforms.uAmplitude = uniforms.uAmplitude;
   shader.uniforms.uRadius = uniforms.uRadius;
+  shader.uniforms.uSunDirection = uniforms.uSunDirection;
+  shader.uniforms.uAtmosphereDensity = uniforms.uAtmosphereDensity;
   shader.uniforms.uCameraWorld = uniforms.uCameraWorld;
   shader.uniforms.uTriplanarMap = uniforms.uTriplanarMap;
   shader.uniforms.uBiomePalette = uniforms.uBiomePalette;
@@ -182,6 +190,25 @@ diffuseColor.rgb = terrainAlbedo(vSeaHeight, vSlope, vWorldPos, normalize(vWorld
     `#include <roughnessmap_fragment>
 roughnessFactor = mix(0.9, 0.72, smoothstep(0.28, 0.72, vSlope));`,
     "roughnessmap_fragment",
+  );
+  // `irradiance` is declared by lights_fragment_begin for the standard
+  // material. Adding here, before the indirect BRDF runs, lights a slope by
+  // whether that point is on the day side. A normal facing away from the sun
+  // still sees the bright sky, so a hill does not go black.
+  shader.fragmentShader = mustReplace(
+    shader.fragmentShader,
+    "#include <lights_fragment_begin>",
+    `#include <lights_fragment_begin>
+#if defined( RE_IndirectDiffuse )
+{
+  float sunUp = dot(normalize(vWorldPos), normalize(uSunDirection));
+  float day = smoothstep(-0.12, 0.42, sunUp);
+  float air = clamp(uAtmosphereDensity, 0.0, 1.5);
+  irradiance += vec3(0.62, 0.70, 0.82) * day * min(air, 1.0);
+  irradiance += vec3(0.045, 0.05, 0.06);
+}
+#endif`,
+    "lights_fragment_begin",
   );
 }
 
@@ -260,6 +287,8 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
   const uniforms: TerrainReliefUniforms = {
     uAmplitude: { value: 4_000 },
     uRadius: { value: 50_000 },
+    uSunDirection: { value: new Vector3(1, 0, 0) },
+    uAtmosphereDensity: { value: 1 },
     uCameraWorld: { value: new Vector3() },
     uTriplanarMap: { value: texture },
     uBiomePalette: { value: biomeTexture },
@@ -272,7 +301,7 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     metalness: 0,
     vertexColors: false,
   });
-  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v3";
+  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v4";
   cameraByMaterial.set(material, uniforms.uCameraWorld.value);
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);

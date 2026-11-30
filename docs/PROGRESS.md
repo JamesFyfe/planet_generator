@@ -113,3 +113,23 @@ Atmosphere, stars, clouds, and a sea-level ocean share the floating origin. Time
 **Known issues.** A 512 bake is about a second locally and longer on a GitHub runner, so engine tests allow two minutes and a tectonic slider keeps the previous planet until the worker finishes. Climate samples can show a one-cell seam at a cube face. Forest is a thin windward band on the default tectonic shelves.
 
 **Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.
+
+## 2026-11-29 — Atmosphere occlusion, plate ranges, presets, and sky fill
+
+**Changed.** The atmosphere draws the back of the shell and depth-tests against terrain, so the ground covers air behind it. In-scatter fades out just below the local horizon, so the night side is dark except a thin terminator. Plate boundaries are a belt of peaks, passes, and valleys instead of one smooth wall. Default mountain height is 300 m, rift depth is 200 m, and boundary warp is 0.5 with a second octave so the borders jag. The coast ramp is wider and noisy, and still meets at the suture. Earthlike, Highlands, and Archipelago change the plate field (fraction, count, sea level, mountain height). Leva was replaying the previous slider values on that rebuild and writing them back, which snapped every preset to Earthlike; the panel now ignores that replay and pushes the store into the sliders. Day-side terrain gets a sun-aimed hemisphere light, a low ambient, and a shader fill based on whether the point faces the star, so a hill facing away from the sun is no longer black. Night terrain is a little lighter than the old ambient.
+
+**Unfinished.** No aerial perspective on the planet disc: the atmosphere shows at the limb and in the sky, and the terrain covers the column behind it. Rivers, weather, and feature stamps are still absent.
+
+**Known issues.** The continental shelf is still about 2 km, spread over a wider ramp, so a continent edge is a slope rather than a range. A 512 bake is still about a second, and the extra boundary noise makes it somewhat slower.
+
+**Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.
+
+## 2026-11-29 — Twilight fade and night clouds
+
+**Changed.** The atmosphere no longer cuts in-scatter off in a narrow band at the local horizon. A sample stays lit until the sun ray meets the ground, so the shadow line moves outward with height and the limb glow tapers, darkens, and thins into the night. Columns in full shadow are transparent, so the night side does not keep a dark veil. Clouds share that shadow: day decks stay white, the terminator picks up a warm tint, and the night side is a dim blue at lower opacity.
+
+**Unfinished.** No aerial perspective on the planet disc. Rivers, weather, and feature stamps are still absent.
+
+**Known issues.** The continental shelf is still about 2 km, spread over a wider ramp. A 512 bake is still about a second.
+
+**Next.** Phase 7 features, using the plate bake for volcanoes and hotspots.

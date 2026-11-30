@@ -1,13 +1,16 @@
 import { PLANET_PARAM_REGISTRY, isPlanetParamKey } from "@planet/engine";
 import { folder, useControls } from "leva";
+import { useEffect } from "react";
 import { controlsFromRegistry } from "./controls";
 import { usePlanetStore } from "./store";
+
+type LevaSet = (values: Record<string, number>) => void;
 
 export function ParamsPanel() {
   const setParam = usePlanetStore((state) => state.setParam);
   const panelEpoch = usePlanetStore((state) => state.panelEpoch);
 
-  useControls(() => {
+  const [, setLeva] = useControls(() => {
     const current = usePlanetStore.getState().params;
     const grouped = controlsFromRegistry();
     const next: Record<string, ReturnType<typeof folder>> = {};
@@ -18,7 +21,12 @@ export function ParamsPanel() {
         fields[key] = {
           ...spec,
           value: meta ? current[meta.key] : spec.value,
-          onChange: (value: number) => {
+          onChange: (value: number, _path: string, context: { initial: boolean }) => {
+            // Rebuilding the panel replays the previous slider value with
+            // initial:true, and leva does not copy `value` onto an input that
+            // already exists. Writing that replay back puts the planet on
+            // Earthlike again after every preset.
+            if (context.initial) return;
             if (isPlanetParamKey(key)) setParam(key, value);
           },
         };
@@ -30,6 +38,14 @@ export function ParamsPanel() {
     return next;
     // panelEpoch is leva's dependency, not a React hook dependency. Changing it
     // rebuilds the controls after a preset or a JSON load.
-  }, [panelEpoch]);
+  }, [panelEpoch]) as unknown as [unknown, LevaSet, unknown];
+
+  useEffect(() => {
+    const current = usePlanetStore.getState().params;
+    const values: Record<string, number> = {};
+    for (const meta of PLANET_PARAM_REGISTRY) values[meta.key] = current[meta.key];
+    setLeva(values);
+  }, [panelEpoch, setLeva]);
+
   return null;
 }

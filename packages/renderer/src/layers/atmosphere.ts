@@ -1,7 +1,6 @@
 import {
   BackSide,
   CustomBlending,
-  FrontSide,
   Mesh,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -10,12 +9,7 @@ import {
   Vector3,
 } from "three";
 import type { Group } from "three";
-import {
-  atmosphereRadii,
-  cameraInsideAtmosphere,
-  isAtmosphereEnabled,
-  scatteringCoefficients,
-} from "../lighting";
+import { atmosphereRadii, isAtmosphereEnabled, scatteringCoefficients } from "../lighting";
 import type { PlanetLayer, PlanetRenderState } from "./types";
 
 const VIEW_STEPS = 32;
@@ -84,29 +78,41 @@ const ATMOSPHERE_FRAGMENT = /* glsl */ `
 
     vec3 scatter = vec3(0.0);
     vec3 viewOpt = vec3(0.0);
+    vec3 litView = vec3(0.0);
     for (int i = 0; i < VIEW_STEPS; i++) {
       vec3 p = ro + rd * t;
-      float height = length(p - uCenter) - uInner;
+      float radial = max(length(p - uCenter), uInner + 1.0);
+      float height = radial - uInner;
       float rho = exp(-max(height, 0.0) / uScale);
       float rhoM = exp(-max(height, 0.0) / uMieScale);
 
       // Chapman air mass. A numerical march of a few steps misses the
       // grazing path and the horizon stays blue. The cap is the spherical
-      // maximum, sqrt(π R / 2H). Below the horizon the beam fades out
-      // instead of snapping to black.
-      vec3 up = normalize(p - uCenter);
+      // maximum, sqrt(π R / 2H). Past the terminator the mass stays at that
+      // cap so the twilight reddens; the shadow term is what removes it.
+      vec3 up = p - uCenter;
+      up /= radial;
       float muSun = dot(up, sun);
       float cap = sqrt(PI * uInner / (2.0 * uScale));
-      float mass = muSun > 0.0
-        ? min(1.0 / max(muSun, 0.02), cap)
-        : mix(cap, 28.0, clamp(-muSun / 0.18, 0.0, 1.0));
-      float sunOptR = exp(-max(height, 0.0) / uScale) * uScale * mass;
-      float sunOptM = exp(-max(height, 0.0) / uMieScale) * uMieScale * mass;
+      float mass = min(1.0 / max(max(muSun, 0.0), 0.02), cap);
+      float sunOptR = rho * uScale * mass;
+      float sunOptM = rhoM * uMieScale * mass;
       vec3 tau = viewOpt + uBetaR * sunOptR + vec3(uBetaM * sunOptM);
       vec3 trans = exp(-clamp(tau, 0.0, 40.0));
-      vec3 beta = uBetaR * rho * phaseR + vec3(uBetaM * rhoM * phaseM);
+      // The planet's shadow moves out with height. Dense air goes dark at
+      // the terminator; the thin air above stays lit farther around the
+      // limb, so the glow tapers instead of ending in a line.
+      float clearance = sqrt(max(1.0 - (uInner * uInner) / (radial * radial), 0.0));
+      float shadowMu = -clearance;
+      float span = max(0.12, clearance * 0.85 + 0.04);
+      float lit = smoothstep(shadowMu, min(shadowMu + span, 0.12), muSun);
+      vec3 beta = (uBetaR * rho * phaseR + vec3(uBetaM * rhoM * phaseM)) * lit;
       scatter += trans * beta * dt;
-      viewOpt += uBetaR * rho * dt + vec3(uBetaM * rhoM * dt);
+      vec3 slice = uBetaR * rho * dt + vec3(uBetaM * rhoM * dt);
+      viewOpt += slice;
+      // Opacity follows only the lit air. Shadowed air would otherwise
+      // keep a full-thickness edge and hide the thin outer glow.
+      litView += slice * lit;
       t += dt;
     }
 
@@ -118,8 +124,9 @@ const ATMOSPHERE_FRAGMENT = /* glsl */ `
     vec3 color = scatter * uExposure;
     color = color / (color + vec3(1.0));
     color += (dither - 0.5) / 255.0;
-    float remaining = clamp((transmittance.r + transmittance.g + transmittance.b) / 3.0, 0.0, 1.0);
-    gl_FragColor = vec4(color, 1.0 - remaining);
+    vec3 litTrans = exp(-clamp(litView, 0.0, 40.0));
+    float litRemaining = clamp((litTrans.r + litTrans.g + litTrans.b) / 3.0, 0.0, 1.0);
+    gl_FragColor = vec4(color, 1.0 - litRemaining);
   }
 `;
 
@@ -144,7 +151,12 @@ export function createAtmosphereLayer(parent: Group): PlanetLayer {
     fragmentShader: ATMOSPHERE_FRAGMENT,
     transparent: true,
     depthWrite: false,
-    side: FrontSide,
+    depthTest: true,
+    // The front of the shell sits in front of the terrain, and this material
+    // is transparent, so it would paint the whole column over the ground.
+    // The back of the shell is behind the terrain wherever the terrain wrote
+    // depth, which is what makes the ground occlude the air behind it.
+    side: BackSide,
     toneMapped: false,
     blending: CustomBlending,
     blendSrc: OneFactor,
@@ -183,9 +195,6 @@ export function createAtmosphereLayer(parent: Group): PlanetLayer {
       if (mieScale) mieScale.value = Math.max(scale * 0.25, 1);
       mesh.position.copy(center);
       mesh.scale.setScalar(radii.outer);
-      material.side = cameraInsideAtmosphere(state.cameraWorld, state.params)
-        ? BackSide
-        : FrontSide;
     },
     dispose(): void {
       mesh.removeFromParent();

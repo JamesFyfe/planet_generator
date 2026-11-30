@@ -22,8 +22,10 @@ function presetValues(overrides: Partial<PlanetPresetValues> = {}): PlanetPreset
 }
 
 /**
- * Terrain-only looks. Seed stays with the caller so the same planet can be
- * restyled. Climate, plates, and features are later phases.
+ * Looks that change the plate field as well as the detail noise.
+ * Seed stays with the caller so the same planet can be restyled.
+ * Continents come from the plate bake, so a preset that only retunes the
+ * noise leaves the coastline where it was.
  */
 export const PLANET_PRESETS = [
   {
@@ -35,10 +37,10 @@ export const PLANET_PRESETS = [
   {
     id: "highlands",
     label: "Highlands",
-    summary: "Broad land and tall ridged ranges, with little open ocean.",
+    summary: "Broad land and higher ranges, with little open ocean.",
     values: presetValues({
-      amplitude: 9_000,
-      seaLevel: -1_200,
+      amplitude: 7_000,
+      seaLevel: -600,
       continentScale: 1.1,
       continentStrength: 0.46,
       coastBias: -0.18,
@@ -49,15 +51,21 @@ export const PLANET_PRESETS = [
       hillStrength: 0.12,
       detailStrength: 0.08,
       warpStrength: 0.08,
+      plateCount: 8,
+      continentalFraction: 0.78,
+      tectonicActivity: 1.2,
+      mountainHeight: 700,
+      riftDepth: 250,
+      boundaryWarp: 0.42,
     }),
   },
   {
     id: "archipelago",
     label: "Archipelago",
-    summary: "Flooded lowlands, warped island chains, and short coastal peaks.",
+    summary: "Flooded shelves, many small plates, and short island peaks.",
     values: presetValues({
-      amplitude: 3_200,
-      seaLevel: 700,
+      amplitude: 2_800,
+      seaLevel: 1_400,
       continentScale: 2.4,
       continentOctaves: 5,
       continentStrength: 0.62,
@@ -74,6 +82,11 @@ export const PLANET_PRESETS = [
       detailStrength: 0.1,
       warpStrength: 0.45,
       warpScale: 1.8,
+      plateCount: 26,
+      continentalFraction: 0.15,
+      mountainHeight: 400,
+      riftDepth: 120,
+      boundaryWarp: 0.7,
     }),
   },
 ] as const satisfies readonly PlanetPreset[];

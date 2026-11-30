@@ -1,4 +1,6 @@
 import type { BakeFieldSource } from "../bake/cubemap";
+import { fbm, ridgedMultifractal } from "../noise/fractal";
+import { simplex3 } from "../noise/simplex";
 import type { PlanetParams } from "../params";
 import { clamp } from "../vec3";
 import {
@@ -18,13 +20,18 @@ import type { Hotspot, Plate, PlateModel } from "./plates";
 export const CONTINENT_SHELF_M = 2_000;
 export const OCEAN_BASIN_M = 3_600;
 
-const COAST_RADIANS = 0.08;
-const COLLISION_RADIANS = 0.22;
-const RIFT_RADIANS = 0.07;
-const RIDGE_RADIANS = 0.14;
-const TRENCH_END = 0.09;
-const ARC_START = 0.035;
-const ARC_END = 0.17;
+const COAST_RADIANS = 0.2;
+const COLLISION_RADIANS = 0.34;
+const RIFT_RADIANS = 0.22;
+const RIDGE_RADIANS = 0.2;
+const TRENCH_END = 0.16;
+const ARC_START = 0.04;
+const ARC_END = 0.28;
+
+/** Separate streams so the province, the massifs, and the small ridges differ. */
+const RANGE_PROVINCE = 0x6c62272e;
+const RANGE_MASSIF = 0x85ebca6b;
+const RANGE_RIDGE = 0xc2b2ae35;
 
 /**
  * Channels written by {@link tectonicFieldSource}. Append a spec and a write
@@ -62,18 +69,82 @@ function smooth01(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
-/** 1 on the boundary, 0 outside `width` radians. */
-function ridgeFalloff(distance: number, width: number): number {
-  if (distance >= width) return 0;
-  return smooth01(1 - distance / width);
+/**
+ * Soft shoulder. 1 on the center line, 0 at `width`, and flat at the edge
+ * so the belt fades out instead of ending in a scarp.
+ */
+function beltEnvelope(distance: number, width: number): number {
+  if (!(width > 0) || distance >= width) return 0;
+  const arch = Math.cos((distance / width) * Math.PI * 0.5);
+  return arch * arch;
 }
 
-/** Zero at and outside the interval, so a one-sided trench meets the other plate at 0. */
+/** Zero at and outside the interval, so a trench and its arc meet the suture at 0. */
 function lobe(distance: number, start: number, end: number): number {
   if (distance <= start || distance >= end) return 0;
   const t = (distance - start) / (end - start);
   const s = Math.sin(Math.PI * t);
   return s * s;
+}
+
+interface RangeShape {
+  /** -1 in a valley province, +1 on a peak. Passes sit near 0. */
+  signed: number;
+  /** 0..1 shift of the cross-belt ridges, so they pinch instead of running straight. */
+  across: number;
+}
+
+/**
+ * Along-strike texture of a boundary belt.
+ * A single smooth falloff is a cliff the length of the plate. This breaks
+ * that wall into mountain provinces, passes, and valley provinces, and a
+ * finer ridge so each province is a chain of peaks rather than one crest.
+ */
+function rangeShape(seed: number, x: number, y: number, z: number): RangeShape {
+  const province = fbm((seed + RANGE_PROVINCE) >>> 0, x, y, z, {
+    octaves: 2,
+    frequency: 2.3,
+    gain: 0.5,
+  });
+  const massif = ridgedMultifractal((seed + RANGE_MASSIF) >>> 0, x, y, z, {
+    octaves: 3,
+    frequency: 5.8,
+    lacunarity: 2.05,
+    gain: 0.55,
+  });
+  const ridge = ridgedMultifractal((seed + RANGE_RIDGE) >>> 0, x, y, z, {
+    octaves: 2,
+    frequency: 12,
+    lacunarity: 2.2,
+    gain: 0.5,
+  });
+  const local = massif * 0.62 + ridge * 0.38;
+  const peaks = smooth01((province + 0.15) / 0.55) * (0.12 + 0.88 * local);
+  const valley = smooth01((-province - 0.25) / 0.45);
+  return {
+    signed: peaks * (1 - valley) - valley * 0.55,
+    across: ridge,
+  };
+}
+
+/**
+ * Two or three ridges across the belt, under the soft envelope.
+ * `across` slides them so a crest dies out along the strike.
+ */
+function foldProfile(distance: number, width: number, across: number): number {
+  const envelope = beltEnvelope(distance, width);
+  if (envelope === 0) return 0;
+  const u = distance / width;
+  const wave = Math.sin((u * 2.15 + across * 0.9) * Math.PI);
+  return envelope * (0.5 + 0.5 * Math.max(0, wave));
+}
+
+function sideLobe(distance: number, start: number, end: number, phase: number): number {
+  const base = lobe(distance, start, end);
+  if (base === 0) return 0;
+  const u = (distance - start) / (end - start);
+  const pinch = 0.4 + 0.6 * Math.max(0, Math.sin((u * 2 + phase) * Math.PI));
+  return base * pinch;
 }
 
 function boundaryRelief(
@@ -83,23 +154,45 @@ function boundaryRelief(
   distance: number,
   sameCrust: boolean,
   ownerSubducts: boolean,
+  x: number,
+  y: number,
+  z: number,
+  seed: number,
 ): number {
   const activity = tectonicActivity(params);
   if (activity === 0 || strength === 0) return 0;
   const mountains = Math.max(0, params.mountainHeight) * activity * strength;
   const rifts = Math.max(0, params.riftDepth) * activity * strength;
+  const range = rangeShape(seed, x, y, z);
   if (kind === BoundaryKind.collision) {
-    return mountains * ridgeFalloff(distance, COLLISION_RADIANS);
+    // Peaks, passes, and a few longitudinal valleys. Both plates sample the
+    // same point on the suture, so the belt does not crack open.
+    return mountains * foldProfile(distance, COLLISION_RADIANS, range.across) * range.signed;
   }
   if (kind === BoundaryKind.rift) {
-    return -rifts * (sameCrust ? 1 : 0.35) * ridgeFalloff(distance, RIFT_RADIANS);
+    // A valley chain. High ridges become sills; low provinces are the deep floor.
+    const floor =
+      range.signed >= 0 ? 0.18 + 0.22 * (1 - range.signed) : 0.55 + 0.45 * -range.signed;
+    return -rifts * (sameCrust ? 1 : 0.35) * beltEnvelope(distance, RIFT_RADIANS) * floor;
   }
   if (kind === BoundaryKind.ridge) {
-    return mountains * 0.5 * ridgeFalloff(distance, RIDGE_RADIANS);
+    const crest = Math.max(0, range.signed);
+    return (
+      mountains * 0.45 * foldProfile(distance, RIDGE_RADIANS, range.across) * (0.2 + 0.8 * crest)
+    );
   }
   if (kind === BoundaryKind.subduction) {
-    if (ownerSubducts) return -rifts * lobe(distance, 0, TRENCH_END);
-    return mountains * 0.65 * lobe(distance, ARC_START, ARC_END);
+    if (ownerSubducts) {
+      // Trench segments beside the suture, pinched where a range crosses.
+      const floor = 0.3 + 0.7 * (range.signed < 0 ? -range.signed : 0.2 + 0.15 * range.across);
+      return -rifts * sideLobe(distance, 0, TRENCH_END, range.across) * floor;
+    }
+    return (
+      mountains *
+      0.7 *
+      sideLobe(distance, ARC_START, ARC_END, range.across) *
+      Math.max(0, range.signed)
+    );
   }
   return 0;
 }
@@ -140,7 +233,16 @@ export function tectonicFieldSource(params: PlanetParams, model: PlateModel): Ba
 
       const shelf = owner.crust === CrustKind.continental ? CONTINENT_SHELF_M : -OCEAN_BASIN_M;
       const sameCrust = owner.crust === other.crust;
-      const base = sameCrust ? shelf : shelf * smooth01(distance / COAST_RADIANS);
+      // The ramp is 0 on the suture. Jaggedness grows away from it so the
+      // two plates still meet, and the margin is not a straight scarp.
+      const coast = smooth01(distance / COAST_RADIANS);
+      const coastNoise = simplex3(
+        (model.warpSeed + 0x27d4eb2d) >>> 0,
+        warped.x * 6,
+        warped.y * 6,
+        warped.z * 6,
+      );
+      const base = sameCrust ? shelf : shelf * coast * Math.max(0, 1 + coastNoise * 0.5 * coast);
       const uplift = boundaryRelief(
         params,
         boundary.kind,
@@ -148,6 +250,10 @@ export function tectonicFieldSource(params: PlanetParams, model: PlateModel): Ba
         distance,
         sameCrust,
         boundary.aSubducts,
+        warped.x,
+        warped.y,
+        warped.z,
+        model.warpSeed,
       );
 
       out[offset] = base + uplift;
