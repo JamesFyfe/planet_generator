@@ -27,6 +27,8 @@ export function buildChunkPayload(
     biomeSecondary: data.biomeSecondary,
     biomeWeight: data.biomeWeight,
     materialId: data.materialId,
+    riverMask: data.riverMask,
+    waterLevel: data.waterLevel,
     gridSize: CHUNK_GRID_SIZE,
     planetRadius: planet.params.radius,
     seaLevel: planet.params.seaLevel,
@@ -50,6 +52,8 @@ export function chunkPayloadBuffers(payload: ChunkMeshPayload): ArrayBuffer[] {
   if (payload.biomeSecondary) views.push(payload.biomeSecondary);
   if (payload.biomeWeight) views.push(payload.biomeWeight);
   if (payload.materialId) views.push(payload.materialId);
+  if (payload.riverMask) views.push(payload.riverMask);
+  if (payload.waterLevel) views.push(payload.waterLevel);
   return views.map((view) => {
     if (!(view.buffer instanceof ArrayBuffer)) {
       throw new Error("Chunk buffers must be transferable ArrayBuffers");

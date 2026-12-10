@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`10`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`11`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. Version 11 adds hydrology. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -102,6 +102,16 @@ Dune amount 0 leaves the height field unchanged. Scale is the ridge spacing in m
 | shelfWidth         | Islands    | 0 – 80_000 m, step 500  | 0       |
 | archipelagoDensity | Islands    | 0 – 4, step 0.01        | 0       |
 
+River density 0 removes the network. It is the accumulation threshold: density 1 keeps short catchments, and lower densities keep only the larger rivers. Rainfall scale multiplies the climate rainfall before accumulation. Lake size is the minimum area, in square meters, of a depression that is drawn; smaller pits still route flow. Carving is the thalweg depth of a large river, in meters, applied to the baked height before detail noise. Glacier extent 0 removes ice. Extent 1 is the default snow line, and higher values push that line downhill. An airless body (`atmosphereDensity` 0) skips the hydrology bake.
+
+| key               | group     | range                        | default    |
+| ----------------- | --------- | ---------------------------- | ---------- |
+| riverDensity      | Hydrology | 0 – 1, step 0.01             | 0.55       |
+| rainfallScale     | Hydrology | 0 – 4, step 0.05             | 1          |
+| lakeSizeThreshold | Hydrology | 0 – 400_000_000 m², step 1e6 | 12_000_000 |
+| carvingStrength   | Hydrology | 0 – 2_000 m, step 10         | 220        |
+| glacierExtent     | Hydrology | 0 – 2, step 0.05             | 1          |
+
 ## Noise
 
 All functions are exported from `@planet/engine`.
@@ -146,7 +156,7 @@ Fractal options are `octaves` (1–16, default 4), `lacunarity` (default 2), `ga
 | slope   | Slope   | slope-angle ramp                                         | no  |
 | lod     | LOD     | one flat color per chunk level                           | no  |
 
-The shore band is the smaller of a radius fraction and a slice of the amplitude, so the coastline stays visible from orbit without swallowing the lowlands. Data channels are unlit so lighting does not hide the ramp.
+The shore band is the smaller of a radius fraction and a slice of the amplitude, so the coastline stays visible from orbit without swallowing the lowlands. Data channels are unlit so lighting does not hide the ramp. Hydrology adds `flow`, `accumulation`, `rivers`, `lakes`, and `glaciers`. The full list is `DEBUG_CHANNEL_REGISTRY`.
 
 ## Chunks and LOD
 
@@ -156,6 +166,7 @@ One quadtree per cube face. `ChunkRequest` is `{ face, lod, x, y }`. Face order 
 
 - `positions`, `normals`: chunk-local meters and unit normals. The center grid vertex is the origin, so positions stay small at high LOD.
 - `height`, `seaRelativeHeight`, `slope`: one value per vertex, including skirt vertices copied from the edge they hang from.
+- `riverMask`, `riverWidth`, `flow`, `accumulation`, `lakeMask`, `lakeLevel`, `glacier`, `delta`, `waterLevel`: the hydrology sample at that direction. `waterLevel` is NaN on dry land. Skirts copy the edge they hang from.
 - `indices`, `origin` (planet-centered meters, float64), and `boundingRadius`.
 
 Skirts are a ring of vertices pulled toward the planet center. Their depth scales with the chunk edge and with relief times a strength-weighted layer frequency (detail is down-weighted so its high frequency does not always hit the cap). Depth is capped at a quarter of the edge so a steep gradient cannot pull the skirt through the planet.
@@ -254,13 +265,23 @@ The Canyonlands preset dries the climate, lowers sea level a little, and turns t
 
 `islandLayer` is order 400. The `FeatureLayer` interface is unchanged. Shelf width 0 and density 0 generate no stamps. Shelves are disks on the oceanic side of a continental margin, read from the plate model, and they do not fill a subduction trench. The disk raises the floor toward a depth of about 45–145 m and does not cross sea level. Island arcs are clusters in the same 0.04–0.28 rad subduction lobe the volcano layer uses (`VOLCANO_ARC_START` / `VOLCANO_ARC_END`). Hotspot islets are a cluster inside the shared hotspot kernel. They do not walk plate velocity, so they do not rebuild the volcanic chain. Overlapping lifts take the larger one. Land that is already above sea level is left alone, which keeps a volcano cone. The Dune seas preset turns these sliders up. Archipelago keeps a shelf and a density so that preset still matches its name.
 
+## Hydrology
+
+Rivers, lakes, and glaciers are a 64-cell cubemap (`HYDRO_RESOLUTION`), not a per-chunk simulation and not extra channels on the 512 plate bake. Priority-flood on that coarser grid stays well under a second once plates and climate are cached. The plate bake is still the macro height. Climate rainfall is bilinear-sampled onto the hydrology cells.
+
+Flow is D8. A step that leaves a face is rebuilt from the extrapolated cube point, so the neighbor is the cell on the next face, including the corner where three faces meet. Depression filling raises pits so every land cell drains. A depression whose area is at least `lakeSizeThreshold` is a lake at the spill elevation. If that basin is arid it is endorheic and flow stops in the lake. Wetter basins keep the lake and overflow toward the sea. Smaller pits are not drawn, but a river may still enter them.
+
+Accumulation is rainfall times rainfall scale times cell area. Cells above the density threshold, and the coastal fan at a mouth, are the river network. Width and depth grow downstream. The valley is subtracted from the tectonic height before detail noise. Between bake cells the channel is the segment from a cell to its downstream neighbor, offset by seeded meander and a shorter octave, so the ribbon is not the cubemap grid. Where the glacier mask is high the cross-section is wider and flatter.
+
+The ocean mesh is unchanged and owns sea level. Rivers and lakes are a second mesh on the same water shader: a lake is flat at its fill level, a river follows the thalweg, and a mouth below sea level is left to the ocean. A water quad is emitted only when all four corners are under that surface and their levels agree within 12 m, so a coarse cell cannot stretch a dry corner into a sheet. The lit terrain shader also tints `riverMask` and draws material `ice` (index 8) where the glacier mask is high. Ice is temperature, altitude, and moisture. The airless moon and lava presets turn the hydrology sliders off.
+
 ## Not a contract yet
 
 Feature layers through dunes, salt, and islands are specified above. Do not add the next phase's contracts, and do not change an existing one, without a note in `docs/PROGRESS.md`.
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 
-Collision must sample the engine height function. Rivers must come from the global bake.
+Collision must sample the engine height function.
 
 ## Deployment
 

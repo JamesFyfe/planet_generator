@@ -4,6 +4,7 @@ import {
   BufferGeometry,
   Color,
   DoubleSide,
+  Group,
   Mesh,
   ShaderMaterial,
   Vector3,
@@ -17,6 +18,17 @@ import type { PlanetRenderState } from "./types";
 export interface WaterBuildInput {
   positions: Float32Array;
   seaRelativeHeight: Float32Array;
+  origin: Vec3;
+  gridSize: number;
+  planetRadius: number;
+  seaLevel: number;
+}
+
+export interface InlandWaterInput {
+  positions: Float32Array;
+  seaRelativeHeight: Float32Array;
+  /** Absolute water surface. NaN where the vertex is dry. */
+  waterLevel: Float32Array;
   origin: Vec3;
   gridSize: number;
   planetRadius: number;
@@ -144,6 +156,119 @@ export function buildWaterGeometry(input: WaterBuildInput): WaterGeometryData | 
   return { positions, depth, direction, indices: new Uint32Array(indices) };
 }
 
+/**
+ * Rivers and lakes in the chunk's local frame.
+ * The surface is the baked water level, not the sea sphere: a lake is flat
+ * at its fill height, and a river follows the thalweg. The ocean mesh still
+ * owns everything at or below sea level, so a delta hands off to that shader
+ * instead of drawing a second skin.
+ */
+export function buildInlandWaterGeometry(input: InlandWaterInput): WaterGeometryData | null {
+  const { gridSize, origin, planetRadius, seaLevel } = input;
+  if (!Number.isInteger(gridSize) || gridSize < 2) return null;
+  const surfaceCount = gridSize * gridSize;
+  if (input.positions.length < surfaceCount * 3) return null;
+  if (input.seaRelativeHeight.length < surfaceCount || input.waterLevel.length < surfaceCount) {
+    return null;
+  }
+
+  const levelOf = (index: number): number | null => {
+    const level = input.waterLevel[index];
+    if (level === undefined || !Number.isFinite(level) || level <= seaLevel + 0.5) return null;
+    return level;
+  };
+  const terrainOf = (index: number): number => seaLevel + (input.seaRelativeHeight[index] ?? 0);
+  const submerged = (index: number): boolean => {
+    const level = levelOf(index);
+    return level !== null && level > terrainOf(index) + 0.2;
+  };
+
+  let any = false;
+  for (let index = 0; index < surfaceCount; index++) {
+    if (submerged(index)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return null;
+
+  const used = new Array<number>(surfaceCount).fill(-1);
+  const vertices: WorkingVertex[] = [];
+  const indices: number[] = [];
+
+  const useVertex = (index: number): number => {
+    const existing = used[index] ?? -1;
+    if (existing >= 0) return existing;
+    const surface = levelOf(index) ?? seaLevel;
+    const offset = index * 3;
+    const worldX = origin.x + (input.positions[offset] ?? 0);
+    const worldY = origin.y + (input.positions[offset + 1] ?? 0);
+    const worldZ = origin.z + (input.positions[offset + 2] ?? 0);
+    const radial = Math.hypot(worldX, worldY, worldZ);
+    const dx = radial > 0 ? worldX / radial : 0;
+    const dy = radial > 0 ? worldY / radial : 1;
+    const dz = radial > 0 ? worldZ / radial : 0;
+    const id = vertices.length;
+    vertices.push({
+      x: dx * (planetRadius + surface) - origin.x,
+      y: dy * (planetRadius + surface) - origin.y,
+      z: dz * (planetRadius + surface) - origin.z,
+      depth: surface - terrainOf(index),
+      dx,
+      dy,
+      dz,
+    });
+    used[index] = id;
+    return id;
+  };
+
+  for (let j = 0; j < gridSize - 1; j++) {
+    for (let i = 0; i < gridSize - 1; i++) {
+      const a = j * gridSize + i;
+      const b = a + 1;
+      const c = a + gridSize;
+      const d = c + 1;
+      // A dry corner lifted onto a neighbor's water level becomes a sheet
+      // the size of the whole chunk cell, which reads as a ribbon in the air.
+      if (!submerged(a) || !submerged(b) || !submerged(c) || !submerged(d)) continue;
+      const levels = [levelOf(a), levelOf(b), levelOf(c), levelOf(d)].filter(
+        (level): level is number => level !== null,
+      );
+      if (levels.length < 4) continue;
+      const low = Math.min(...levels);
+      const high = Math.max(...levels);
+      // Two channels, or a river dropping off a coarse cell, must not be bridged.
+      if (high - low > 12) continue;
+      indices.push(
+        useVertex(a),
+        useVertex(b),
+        useVertex(d),
+        useVertex(a),
+        useVertex(d),
+        useVertex(c),
+      );
+    }
+  }
+  if (indices.length === 0) return null;
+
+  const positions = new Float32Array(vertices.length * 3);
+  const depth = new Float32Array(vertices.length);
+  const direction = new Float32Array(vertices.length * 3);
+  for (let index = 0; index < vertices.length; index++) {
+    const vertex = vertices[index];
+    if (!vertex) continue;
+    const offset = index * 3;
+    positions[offset] = vertex.x;
+    positions[offset + 1] = vertex.y;
+    positions[offset + 2] = vertex.z;
+    depth[index] = vertex.depth;
+    direction[offset] = vertex.dx;
+    direction[offset + 1] = vertex.dy;
+    direction[offset + 2] = vertex.dz;
+  }
+  return { positions, depth, direction, indices: new Uint32Array(indices) };
+}
+
 const WATER_VERTEX = /* glsl */ `
   attribute float aDepth;
   attribute vec3 aDir;
@@ -221,6 +346,19 @@ export interface WaterLayer {
  * Ocean as a chunk attachment. Parenting to the terrain mesh reuses the
  * floating origin, so the shore does not shimmer as the camera moves.
  */
+function meshFromGeometry(built: WaterGeometryData, material: ShaderMaterial, name: string): Mesh {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(built.positions, 3));
+  geometry.setAttribute("aDepth", new BufferAttribute(built.depth, 1));
+  geometry.setAttribute("aDir", new BufferAttribute(built.direction, 3));
+  geometry.setIndex(new BufferAttribute(built.indices, 1));
+  const mesh = new Mesh(geometry, material);
+  mesh.name = name;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
 export function createWaterLayer(): WaterLayer {
   const sun = new Vector3(1, 0, 0);
   const sunColor = new Color(1, 1, 1);
@@ -264,20 +402,32 @@ export function createWaterLayer(): WaterLayer {
         planetRadius: payload.planetRadius,
         seaLevel: payload.seaLevel,
       });
-      if (!built) return null;
-      const geometry = new BufferGeometry();
-      geometry.setAttribute("position", new BufferAttribute(built.positions, 3));
-      geometry.setAttribute("aDepth", new BufferAttribute(built.depth, 1));
-      geometry.setAttribute("aDir", new BufferAttribute(built.direction, 3));
-      geometry.setIndex(new BufferAttribute(built.indices, 1));
-      const mesh = new Mesh(geometry, material);
-      mesh.name = "water";
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 1;
-      return mesh;
+      const ocean = built ? meshFromGeometry(built, material, "water") : null;
+      const inland =
+        payload.waterLevel === undefined
+          ? null
+          : buildInlandWaterGeometry({
+              positions: payload.positions,
+              seaRelativeHeight: payload.seaRelativeHeight,
+              waterLevel: payload.waterLevel,
+              origin: payload.origin,
+              gridSize: payload.gridSize,
+              planetRadius: payload.planetRadius,
+              seaLevel: payload.seaLevel,
+            });
+      const rivers = inland ? meshFromGeometry(inland, material, "inland-water") : null;
+      if (ocean && rivers) {
+        const group = new Group();
+        group.name = "water";
+        group.add(ocean, rivers);
+        return group;
+      }
+      return ocean ?? rivers;
     },
     dispose(object: Object3D): void {
-      if (object instanceof Mesh) object.geometry.dispose();
+      object.traverse((child) => {
+        if (child instanceof Mesh) child.geometry.dispose();
+      });
     },
   };
 

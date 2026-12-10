@@ -19,7 +19,7 @@ import { createPlanetChunkSource } from "./chunkSource";
 import { formatChunkStats } from "./chunkStats";
 import { applyOrbitDrag, pitchedLook, spherical, surfacePitch, viewUp } from "./orbit";
 import type { OrbitVec } from "./orbit";
-import { findShorePose, findSunsetPose } from "./shots";
+import { findFieldPose, findShorePose, findSunsetPose } from "./shots";
 import { usePlanetStore } from "./store";
 import { terrainCacheKey } from "./terrainKey";
 
@@ -262,6 +262,85 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
             active.params.rotationPeriod,
           ),
         );
+      },
+      frameRiver: () => {
+        const active = planetRef.current;
+        if (!active) return;
+        applyPose(
+          findFieldPose(
+            (dir) => {
+              const hit = active.sample(dir);
+              const land = hit.seaRelativeHeight > 20 && hit.lakeMask < 0.5 ? 1 : 0;
+              const width = hit.riverWidth;
+              const mask = hit.riverMask;
+              const shaped =
+                mask > 0.2 && width > 40
+                  ? mask * (0.35 + Math.exp(-(Math.log(width / 250) ** 2 / 2)))
+                  : 0;
+              return {
+                height: hit.height,
+                score: land * shaped,
+                glance: { x: hit.flowX, y: hit.flowY, z: hit.flowZ },
+              };
+            },
+            active.params.radius,
+            650,
+            active.params.axialTilt,
+            active.params.rotationPeriod,
+            0.18,
+            48,
+            96,
+          ),
+        );
+      },
+      frameLake: () => {
+        const active = planetRef.current;
+        if (!active) return;
+        applyPose(
+          findFieldPose(
+            (dir) => {
+              const hit = active.sample(dir);
+              const inland = hit.seaRelativeHeight > 40 && hit.seaRelativeHeight < 2_200 ? 1 : 0;
+              return {
+                height: hit.height,
+                score: inland * hit.lakeMask,
+                glance: { x: hit.flowX, y: 0, z: hit.flowZ },
+              };
+            },
+            active.params.radius,
+            1_600,
+            active.params.axialTilt,
+            active.params.rotationPeriod,
+            0.5,
+          ),
+        );
+      },
+      frameGlacier: () => {
+        const active = planetRef.current;
+        if (!active) return;
+        applyPose(
+          findFieldPose(
+            (dir) => {
+              const hit = active.sample(dir);
+              return {
+                height: hit.height,
+                score: hit.glacier > 0.55 ? hit.glacier * hit.seaRelativeHeight : 0,
+                glance: { x: dir.z, y: 0, z: -dir.x },
+              };
+            },
+            active.params.radius,
+            800,
+            active.params.axialTilt,
+            active.params.rotationPeriod,
+            0.4,
+          ),
+        );
+      },
+      hideClouds: () => {
+        const store = usePlanetStore.getState();
+        store.setTimeScale(0);
+        store.setParam("cloudDensity", 0);
+        store.setParam("cloudCoverage", 0);
       },
       frameAirless: () => {
         const store = usePlanetStore.getState();

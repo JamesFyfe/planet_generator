@@ -32,6 +32,7 @@ varying float vBiomeId;
 varying float vBiomeSecondary;
 varying float vBiomeWeight;
 varying float vMaterialId;
+varying float vRiverMask;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 
@@ -110,6 +111,10 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
       vec3 salt = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
       color = mix(biome, salt, 0.94);
       color *= mix(0.7, 1.0, saltCracks(worldPos));
+    } else if (abs(vMaterialId - 8.0) < 0.5) {
+      vec3 ice = vec3(0.78, 0.90, 0.97);
+      color = mix(biome, ice, 0.9);
+      color = mix(color, vec3(0.94, 0.98, 1.0), 0.28);
     } else {
       vec3 rock = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
       color = mix(biome, rock, 0.28);
@@ -118,6 +123,8 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
       color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.8 * (1.0 - glow));
       color = mix(color, vec3(0.78, 0.16, 0.03), glow * 0.86);
     }
+    vec3 river = vec3(0.07, 0.28, 0.42);
+    color = mix(color, river, clamp(vRiverMask, 0.0, 1.0) * 0.72);
   }
   vec3 grain = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 90.0);
   vec3 macro = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 4500.0);
@@ -196,12 +203,14 @@ attribute float biomeId;
 attribute float biomeSecondary;
 attribute float biomeWeight;
 attribute float materialId;
+attribute float riverMask;
 varying float vSeaHeight;
 varying float vSlope;
 varying float vBiomeId;
 varying float vBiomeSecondary;
 varying float vBiomeWeight;
 varying float vMaterialId;
+varying float vRiverMask;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying vec3 vViewPosition;`,
@@ -217,6 +226,7 @@ vBiomeId = biomeId;
 vBiomeSecondary = biomeSecondary;
 vBiomeWeight = biomeWeight;
 vMaterialId = materialId;
+vRiverMask = riverMask;
 vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz + uCameraWorld;
 vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
     "begin_vertex",
@@ -243,7 +253,9 @@ diffuseColor.rgb = terrainAlbedo(vSeaHeight, vSlope, vWorldPos, normalize(vWorld
 roughnessFactor = mix(0.9, 0.72, smoothstep(0.28, 0.72, vSlope));
 roughnessFactor = mix(roughnessFactor, 0.38, materialGlow(vMaterialId));
 roughnessFactor = mix(roughnessFactor, 0.8, step(5.5, vMaterialId) * (1.0 - step(6.5, vMaterialId)));
-roughnessFactor = mix(roughnessFactor, 0.4, step(6.5, vMaterialId) * (1.0 - step(7.5, vMaterialId)));`,
+roughnessFactor = mix(roughnessFactor, 0.4, step(6.5, vMaterialId) * (1.0 - step(7.5, vMaterialId)));
+roughnessFactor = mix(roughnessFactor, 0.14, step(7.5, vMaterialId) * (1.0 - step(8.5, vMaterialId)));
+roughnessFactor = mix(roughnessFactor, 0.2, clamp(vRiverMask, 0.0, 1.0));`,
     "roughnessmap_fragment",
   );
   // `irradiance` is declared by lights_fragment_begin for the standard
@@ -363,7 +375,7 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     metalness: 0,
     vertexColors: false,
   });
-  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v5";
+  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v6";
   cameraByMaterial.set(material, uniforms.uCameraWorld.value);
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWaterGeometry } from "./water";
+import { buildInlandWaterGeometry, buildWaterGeometry } from "./water";
 
 function lengthOf(x: number, y: number, z: number): number {
   return Math.hypot(x, y, z);
@@ -87,5 +87,109 @@ describe("water geometry", () => {
     expect(second?.positions).toEqual(first?.positions);
     expect(first && Math.max(...first.depth)).toBeGreaterThan(0);
     expect(first && Math.min(...first.depth)).toBeLessThan(0);
+  });
+});
+
+describe("inland water", () => {
+  it("lays a lake flat above the bed and skips dry chunks", () => {
+    const grid = 2;
+    const radius = 20_000;
+    const origin = { x: radius, y: 0, z: 0 };
+    const positions = new Float32Array(grid * grid * 3);
+    const seaRelativeHeight = new Float32Array([40, 40, 40, 40]);
+    const waterLevel = new Float32Array([120, 120, 120, 120]);
+    const built = buildInlandWaterGeometry({
+      positions,
+      seaRelativeHeight,
+      waterLevel,
+      origin,
+      gridSize: grid,
+      planetRadius: radius,
+      seaLevel: 0,
+    });
+    expect(built).not.toBeNull();
+    if (!built) return;
+    const surface = radius + 120;
+    const radial = Math.hypot(
+      (built.positions[0] ?? 0) + origin.x,
+      (built.positions[1] ?? 0) + origin.y,
+      (built.positions[2] ?? 0) + origin.z,
+    );
+    expect(Math.abs(radial - surface)).toBeLessThan(1);
+    expect(built.depth[0]).toBeCloseTo(80, 0);
+    expect(
+      buildInlandWaterGeometry({
+        positions,
+        seaRelativeHeight: new Float32Array([40, 40, 40, 80]),
+        waterLevel: new Float32Array([120, 120, 120, Number.NaN]),
+        origin,
+        gridSize: grid,
+        planetRadius: radius,
+        seaLevel: 0,
+      }),
+    ).toBeNull();
+    for (let index = 0; index < built.depth.length; index++) {
+      const offset = index * 3;
+      const placed = Math.hypot(
+        (built.positions[offset] ?? 0) + origin.x,
+        (built.positions[offset + 1] ?? 0) + origin.y,
+        (built.positions[offset + 2] ?? 0) + origin.z,
+      );
+      expect(Math.abs(placed - surface)).toBeLessThan(1);
+    }
+    expect(
+      buildInlandWaterGeometry({
+        positions,
+        seaRelativeHeight: new Float32Array([200, 200, 200, 200]),
+        waterLevel: new Float32Array([120, 120, 120, 120]),
+        origin,
+        gridSize: grid,
+        planetRadius: radius,
+        seaLevel: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it("does not stretch one sheet between two water levels", () => {
+    const grid = 4;
+    const radius = 20_000;
+    const origin = { x: radius, y: 0, z: 0 };
+    const positions = new Float32Array(grid * grid * 3);
+    const seaRelativeHeight = new Float32Array(grid * grid).fill(10);
+    const waterLevel = new Float32Array(grid * grid).fill(Number.NaN);
+    // Two channels with a mixed quad between them. That quad must be dropped.
+    waterLevel[0] = 200;
+    waterLevel[1] = 200;
+    waterLevel[4] = 200;
+    waterLevel[5] = 200;
+    waterLevel[2] = 40;
+    waterLevel[3] = 40;
+    waterLevel[6] = 40;
+    waterLevel[7] = 40;
+    const built = buildInlandWaterGeometry({
+      positions,
+      seaRelativeHeight,
+      waterLevel,
+      origin,
+      gridSize: grid,
+      planetRadius: radius,
+      seaLevel: 0,
+    });
+    expect(built).not.toBeNull();
+    if (!built) return;
+    expect(built.indices.length).toBe(12);
+    const radii = new Set<number>();
+    for (let index = 0; index < built.depth.length; index++) {
+      const offset = index * 3;
+      const placed = Math.hypot(
+        (built.positions[offset] ?? 0) + origin.x,
+        (built.positions[offset + 1] ?? 0) + origin.y,
+        (built.positions[offset + 2] ?? 0) + origin.z,
+      );
+      radii.add(Math.round(placed));
+    }
+    expect(radii.has(radius + 200)).toBe(true);
+    expect(radii.has(radius + 40)).toBe(true);
+    expect(radii.has(radius)).toBe(false);
   });
 });

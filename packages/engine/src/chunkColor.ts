@@ -58,6 +58,18 @@ export function colorChunk(
       biomeWeight: chunk.biomeWeight[index] ?? 1,
       materialId: chunk.materialId[index] ?? 0,
       featureMask: chunk.featureMask[index] ?? 0,
+      carve: 0,
+      riverMask: chunk.riverMask[index] ?? 0,
+      riverWidth: chunk.riverWidth[index] ?? 0,
+      flowX: chunk.flow[wind] ?? 0,
+      flowY: chunk.flow[wind + 1] ?? 0,
+      flowZ: chunk.flow[wind + 2] ?? 0,
+      accumulation: chunk.accumulation[index] ?? 0,
+      lakeMask: chunk.lakeMask[index] ?? 0,
+      lakeLevel: chunk.lakeLevel[index] ?? 0,
+      glacier: chunk.glacier[index] ?? 0,
+      delta: chunk.delta[index] ?? 0,
+      waterLevel: chunk.waterLevel[index] ?? Number.NaN,
     };
     const rgb = colorForChannel(
       channel,

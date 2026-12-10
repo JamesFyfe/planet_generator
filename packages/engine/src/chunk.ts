@@ -4,6 +4,7 @@ import { applyFeatureSurface, prepareChunkFeatures } from "./features/compose";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
 import { sampleClimate } from "./climate/bake";
+import { iceMaterial } from "./hydrology/bake";
 import { sampleDirection } from "./sample";
 import { terrainSkirtFrequency } from "./terrain";
 import { tectonicReliefMeters } from "./tectonics/fields";
@@ -51,6 +52,18 @@ export interface ChunkData {
   wind: Float32Array;
   /** Feature coverage in [0, 1]. Skirts copy the edge they hang from. */
   featureMask: Float32Array;
+  /** Channel coverage in [0, 1]. Same function of direction on every chunk. */
+  riverMask: Float32Array;
+  riverWidth: Float32Array;
+  /** Drainage tangent, xyz per vertex. */
+  flow: Float32Array;
+  accumulation: Float32Array;
+  lakeMask: Float32Array;
+  lakeLevel: Float32Array;
+  glacier: Float32Array;
+  delta: Float32Array;
+  /** Absolute inland water surface. NaN where the vertex stays dry. */
+  waterLevel: Float32Array;
   indices: Uint32Array;
   /**
    * Planet-centered reference point, meters, kept in float64.
@@ -139,6 +152,10 @@ function skirtDepth(params: PlanetParams, edgeLength: number): number {
   if (params.canyonCount > 0 && params.canyonDepth > 0) {
     const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
     depth = Math.max(depth, Math.min(params.canyonDepth * 0.5, gridStep * 3));
+  }
+  if (params.riverDensity > 0 && params.carvingStrength > 0 && params.atmosphereDensity > 0) {
+    const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
+    depth = Math.max(depth, Math.min(params.carvingStrength, gridStep * 4));
   }
   return Math.min(depth, edgeLength * 0.25);
 }
@@ -229,6 +246,16 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
   const rainfall = new Float32Array(vertexCount);
   const wind = new Float32Array(vertexCount * 3);
   const featureMask = new Float32Array(vertexCount);
+  const riverMask = new Float32Array(vertexCount);
+  const riverWidth = new Float32Array(vertexCount);
+  const flow = new Float32Array(vertexCount * 3);
+  const accumulation = new Float32Array(vertexCount);
+  const lakeMask = new Float32Array(vertexCount);
+  const lakeLevel = new Float32Array(vertexCount);
+  const glacier = new Float32Array(vertexCount);
+  const delta = new Float32Array(vertexCount);
+  const waterLevel = new Float32Array(vertexCount);
+  waterLevel.fill(Number.NaN);
   const directions: Vec3[] = new Array(surfaceCount);
   const midU = (u0 + u1) / 2;
   const midV = (v0 + v1) / 2;
@@ -267,6 +294,15 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       height[index] = sample.height;
       seaRelativeHeight[index] = sample.seaRelativeHeight;
       featureMask[index] = sample.featureMask;
+      riverMask[index] = sample.riverMask;
+      riverWidth[index] = sample.riverWidth;
+      writeVec3(flow, index, { x: sample.flowX, y: sample.flowY, z: sample.flowZ });
+      accumulation[index] = sample.accumulation;
+      lakeMask[index] = sample.lakeMask;
+      lakeLevel[index] = sample.lakeLevel;
+      glacier[index] = sample.glacier;
+      delta[index] = sample.delta;
+      waterLevel[index] = sample.waterLevel;
       writeVec3(world, index, scale(direction, radial));
     }
   }
@@ -299,7 +335,11 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       biomeId[index] = surface.biomeId;
       biomeSecondary[index] = surface.secondaryBiomeId;
       biomeWeight[index] = surface.biomeWeight;
-      materialId[index] = surface.materialId;
+      materialId[index] = iceMaterial(
+        surface.materialId,
+        glacier[index] ?? 0,
+        seaRelativeHeight[index] ?? 0,
+      );
       temperature[index] = climate.temperature;
       moisture[index] = climate.moisture;
       rainfall[index] = climate.rainfall;
@@ -341,6 +381,19 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
       moisture[skirt] = moisture[source] ?? 0;
       rainfall[skirt] = rainfall[source] ?? 0;
       featureMask[skirt] = featureMask[source] ?? 0;
+      riverMask[skirt] = riverMask[source] ?? 0;
+      riverWidth[skirt] = riverWidth[source] ?? 0;
+      accumulation[skirt] = accumulation[source] ?? 0;
+      lakeMask[skirt] = lakeMask[source] ?? 0;
+      lakeLevel[skirt] = lakeLevel[source] ?? 0;
+      glacier[skirt] = glacier[source] ?? 0;
+      delta[skirt] = delta[source] ?? 0;
+      waterLevel[skirt] = waterLevel[source] ?? Number.NaN;
+      const flowSource = source * 3;
+      const flowSkirt = skirt * 3;
+      flow[flowSkirt] = flow[flowSource] ?? 0;
+      flow[flowSkirt + 1] = flow[flowSource + 1] ?? 0;
+      flow[flowSkirt + 2] = flow[flowSource + 2] ?? 0;
       const windSource = source * 3;
       const windSkirt = skirt * 3;
       wind[windSkirt] = wind[windSource] ?? 0;
@@ -408,6 +461,15 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
     rainfall,
     wind,
     featureMask,
+    riverMask,
+    riverWidth,
+    flow,
+    accumulation,
+    lakeMask,
+    lakeLevel,
+    glacier,
+    delta,
+    waterLevel,
     indices,
     origin,
     boundingRadius: boundingRadius + 0.5,
