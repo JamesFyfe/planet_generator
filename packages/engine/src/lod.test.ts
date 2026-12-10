@@ -132,6 +132,17 @@ describe("selectChunks", () => {
     expect(selectChunks(input)).toEqual(selectChunks(input));
   });
 
+  it("refines the patch under a camera standing on a high peak", () => {
+    const peak = RADIUS + 2_500;
+    const eye = peak + 1.7;
+    const meanSphere = selectChunks(inputAt(eye));
+    const onPeak = selectChunks(inputAt(eye, { groundRadius: peak }));
+    const maxLod = (chunks: readonly { lod: number }[]) =>
+      Math.max(...chunks.map((chunk) => chunk.lod));
+    expect(maxLod(onPeak)).toBeGreaterThan(maxLod(meanSphere));
+    expect(maxLod(onPeak)).toBeGreaterThanOrEqual(12);
+  });
+
   it("rejects a non-positive radius", () => {
     expect(() => selectChunks(inputAt(RADIUS, { radius: 0 }))).toThrow(/radius/);
   });

@@ -20,6 +20,7 @@ const panelTheme = {
 
 export function App() {
   const statsRef = useRef<HTMLPreElement>(null);
+  const hudRef = useRef<HTMLPreElement>(null);
   return (
     <>
       <div className="viewport" role="application" aria-label="Planet viewport">
@@ -29,7 +30,7 @@ export function App() {
           gl={{ preserveDrawingBuffer: true }}
         >
           <color attach="background" args={["#000000"]} />
-          <PlanetScene statsRef={statsRef} />
+          <PlanetScene statsRef={statsRef} hudRef={hudRef} />
         </Canvas>
       </div>
       <Leva theme={panelTheme} titleBar={{ title: "Planet" }} />
@@ -38,7 +39,10 @@ export function App() {
       <DebugViewSelect />
       <div className="chunk-stats">
         <pre ref={statsRef} data-testid="chunk-stats" />
-        <p>Drag to look. Scroll to descend.</p>
+        <p>Drag to look. Scroll to descend. F flies, G lands, F takes off.</p>
+      </div>
+      <div className="explore-hud">
+        <pre ref={hudRef} data-testid="explore-hud" />
       </div>
       <SettingsBar />
     </>

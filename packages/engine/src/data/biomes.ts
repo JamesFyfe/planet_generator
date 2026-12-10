@@ -57,6 +57,12 @@ export function biomeIndex(id: BiomeId): number {
   return biomeById(id).index;
 }
 
+/** Debug id such as `grassland`. Unknown indices stay visible instead of throwing. */
+export function biomeDebugId(index: number): string {
+  const biome = BIOMES[index];
+  return biome?.id ?? `biome_${index}`;
+}
+
 export interface BiomeRule {
   id: BiomeId;
   tempMin: number;

@@ -197,3 +197,17 @@ Screenshots, seed 1, default params, clouds off: `docs/screenshots/phase-8/seed-
 **Known issues.** The hydrology grid is 64 cells on a side, not the 512 plate bake, so a river is a sample of that coarse drainage plus the meander. A chunk coarser than the channel does not draw a water quad. `featureMask` is still one shared channel. Chunk-edge lighting seams are unchanged. The first chunk in a worker still pays for the plate bake and the climate grid, and now the hydrology pass.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-10 — Phase 10 walking and the space-to-ground transition
+
+**Changed.** Walking, swimming, and free flight share one float64 planet-centered pose. `queryGround` is the collision sample: full-detail `surfaceFrame`, plus sea level or `sample.waterLevel`, so an unloaded chunk cannot open a hole. `queryGroundHeight` reproduces a chunk vertex when given that chunk's grid step. Gravity is radial. Look yaws around local up and pitches around local right. Walk, sprint, and jump stay on the tangent plane. Slopes steeper than 46° reject uphill input and slide. Water deeper than 1.15 m is a swim with the eye pinned 0.32 m above the surface. Shallower water is a wade on the bed. The eye is never integrated below the terrain or the water.
+
+Orbit is unchanged except its closest approach is the terrain or the water, whichever is higher. F enters fly from orbit, returns to orbit from fly, and takes off from a walk. Fly speed grows with altitude (8 m/s at the surface, capped at 80 km/s) and stops 1.5 m above the blocking surface. G lands from orbit or fly within 120 m. The three.js camera stays at the origin. Grain and salt add a camera wrapped to their texture periods so a 1 m step on a large planet does not quantize the shading. `LodSelectionInput.groundRadius` is optional. When the camera direction falls inside a patch, the split uses altitude above that surface, so standing on a peak refines the ground underfoot instead of treating the peak height as clearance above the mean sphere. The HUD shows mode, altitude, speed, the biome id, and local solar time. No name or label system. `PlanetParams` stays version 11.
+
+Screenshots, seed 1, default params, clouds off: `docs/screenshots/phase-10/seed-1-orbit.png`, `seed-1-fly-low.png`, `seed-1-landed.png`, `seed-1-surface.png`, `seed-1-slope.png`, `seed-1-walk.png`, `seed-1-coast.png`. Headless Chromium, same seed: a swim held 0.32 m for 14 m, a 43° slope walk held 1.70 m for 120 m at max LOD 16, takeoff rose to 4.7 m, and the coast swim held 0.32 m.
+
+**Unfinished.** Phase 9 presets and moons. The globe/map view and heightmap or glTF export in the phase 10 plan are not in this task. No recording; the pass is stills plus the altitude trace.
+
+**Known issues.** A steep slope looking along the ground fills the frame, so the mountain shots read as a close surface rather than a vista. The first frames after a fast descent can show unloaded children until the worker queue catches up. Chunk-edge lighting seams are unchanged. Mouse look was checked by the yaw test, not by a dragged recording.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.

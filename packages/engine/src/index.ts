@@ -15,6 +15,7 @@ export {
   CHUNK_GRID_SIZE,
   MAX_CHUNK_LOD,
   buildChunk,
+  chunkGridStepMeters,
   chunkKey,
   chunkVertexDirection,
 } from "./chunk";
@@ -37,7 +38,7 @@ export {
   serializeGlobalBake,
 } from "./tectonics/bake";
 export { terrainRelief } from "./tectonics/fields";
-export { BIOME_COUNT, biomePaletteRgba } from "./data/biomes";
+export { BIOME_COUNT, biomeDebugId, biomePaletteRgba } from "./data/biomes";
 export { MATERIAL_COUNT, materialPaletteRgba } from "./data/materials";
 export {
   BoundaryKind,
@@ -69,6 +70,25 @@ export { ISLAND_LAYER_ORDER, IslandKind, islandLayer } from "./features/islands"
 export { DUNE_LAYER_ORDER, duneLayer } from "./features/dunes";
 export { SALT_LAYER_ORDER, saltLayer } from "./features/salt";
 export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
+export { queryGround, queryGroundHeight, waterSurface } from "./ground";
+export {
+  EYE_HEIGHT,
+  FLY_CLEARANCE,
+  GRAVITY,
+  JUMP_SPEED,
+  LAND_ALTITUDE,
+  MAX_WALK_SLOPE,
+  SWIM_EYE,
+  WADE_DEPTH,
+  WALK_SPEED,
+  alignLook,
+  altitudeAboveSurface,
+  flySpeed,
+  landBody,
+  stepBody,
+  stepFly,
+  takeoffFly,
+} from "./locomotion";
 
 export type { Prng } from "./prng";
 export type { ParamMeta, PlanetParamKey, PlanetParams } from "./params";
@@ -77,6 +97,8 @@ export type { DomainWarpOptions, FractalOptions, Vec3, WorleyResult } from "./no
 export type { DebugChannelId, DebugChannelMeta } from "./debugChannels";
 export type { PlanetSample } from "./sample";
 export type { Planet } from "./planet";
+export type { GroundHit } from "./ground";
+export type { BodyInput, BodyState, FlyInput, FlyPose } from "./locomotion";
 export type { PlanetMeshData } from "./cubeSphere";
 export type { ChunkData, ChunkRequest } from "./chunk";
 export type { BakeSample, GlobalBake, GlobalBakePayload } from "./tectonics/bake";

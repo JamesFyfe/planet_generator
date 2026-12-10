@@ -12,6 +12,12 @@ import type { Frustum, Group, Object3D, PerspectiveCamera } from "three";
 import { chunkCovers, chunkMeshKey, chunksToDisplay } from "./chunkCoverage";
 import type { ChunkAttachment } from "./layers/types";
 import { cameraFrustum, horizonOccluder, isBeyondHorizon } from "./culling";
+import {
+  floatingOriginOffset,
+  wrapCamera,
+  SALT_TEXTURE_PERIOD,
+  TERRAIN_TEXTURE_PERIOD,
+} from "./origin";
 import { createTerrainMaterial } from "./terrainMaterial";
 
 /**
@@ -191,12 +197,10 @@ export function createChunkMeshManager(
 
   function place(entry: Resident, frustum: Frustum): void {
     if (!frame) return;
-    const renderX = entry.origin.x - frame.cameraWorld.x;
-    const renderY = entry.origin.y - frame.cameraWorld.y;
-    const renderZ = entry.origin.z - frame.cameraWorld.z;
-    entry.mesh.position.set(renderX, renderY, renderZ);
+    const render = floatingOriginOffset(entry.origin, frame.cameraWorld);
+    entry.mesh.position.set(render.x, render.y, render.z);
     entry.mesh.updateMatrixWorld();
-    placeCenter.set(renderX, renderY, renderZ);
+    placeCenter.set(render.x, render.y, render.z);
     placeSphere.center.copy(placeCenter);
     placeSphere.radius = entry.boundingRadius;
     const inFrustum = frustum.intersectsSphere(placeSphere);
@@ -304,6 +308,10 @@ export function createChunkMeshManager(
         next.cameraWorld.y,
         next.cameraWorld.z,
       );
+      const grain = wrapCamera(next.cameraWorld, TERRAIN_TEXTURE_PERIOD);
+      const salt = wrapCamera(next.cameraWorld, SALT_TEXTURE_PERIOD);
+      terrain.uniforms.uGrainCamera.value.set(grain.x, grain.y, grain.z);
+      terrain.uniforms.uSaltCamera.value.set(salt.x, salt.y, salt.z);
       if (next.sunDirection) {
         terrain.uniforms.uSunDirection.value.set(
           next.sunDirection.x,

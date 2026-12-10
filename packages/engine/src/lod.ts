@@ -39,6 +39,13 @@ export interface LodSelectionInput {
    * full amplitude would force a max-LOD disk the size of the mountains.
    */
   relief?: number;
+  /**
+   * Planet-centered radius of the surface under the camera, meters.
+   * Inside a mean-sphere patch the split uses altitude above this surface,
+   * so a camera standing on a peak is not treated as being thousands of
+   * meters above the ground. Omit it to keep the mean-sphere altitude.
+   */
+  groundRadius?: number;
   pixelError?: number;
   maxLod?: number;
   maxChunks?: number;
@@ -68,6 +75,12 @@ function assertInput(input: LodSelectionInput): void {
   const relief = input.relief ?? 0;
   if (!Number.isFinite(relief) || relief < 0) {
     throw new Error("relief must be a finite number >= 0");
+  }
+  if (
+    input.groundRadius !== undefined &&
+    (!Number.isFinite(input.groundRadius) || input.groundRadius <= 0)
+  ) {
+    throw new Error("groundRadius must be a finite number > 0");
   }
 }
 
@@ -183,16 +196,30 @@ function chunkMetric(request: ChunkRequest, radius: number): ChunkMetric {
 }
 
 /**
- * Distance to the mean-sphere patch. Relief is not subtracted here: treating
- * amplitude as a bounding sphere forces every chunk within that radius of the
- * camera to max LOD. Over the patch, the distance is the altitude above the
- * sphere; beside it, the distance is to the patch edge.
+ * Distance used to project a patch. Without `groundRadius` this is the gap
+ * to the mean-sphere bounds, or the altitude above that sphere when the
+ * camera is inside them. With it, a camera whose direction falls inside the
+ * patch uses the altitude above that surface, so a peak is refined underfoot
+ * instead of being measured from the mean sphere. Relief is still not added
+ * to every bound.
  */
-function viewingDistance(camera: Vec3, metric: ChunkMetric): number {
+function viewingDistance(camera: Vec3, metric: ChunkMetric, groundRadius?: number): number {
   const distToCenter = length(sub(camera, metric.center));
   const mean = distToCenter - metric.geometricRadius;
-  if (mean > 0) return mean;
-  return Math.max(0, length(camera) - length(metric.center));
+  const aboveSphere = Math.max(0, length(camera) - length(metric.center));
+  if (groundRadius === undefined) return mean > 0 ? mean : aboveSphere;
+
+  const cameraLen = length(camera);
+  const centerLen = length(metric.center);
+  if (cameraLen < 1e-3 || centerLen < 1e-3) return mean > 0 ? mean : aboveSphere;
+  const altitude = Math.max(0, cameraLen - groundRadius);
+  const alignment = dot(camera, metric.center) / (cameraLen * centerLen);
+  const angle = Math.acos(Math.min(1, Math.max(-1, alignment)));
+  const edge = 1 - (metric.geometricRadius * metric.geometricRadius) / (2 * centerLen * centerLen);
+  const patchAngle = Math.acos(Math.min(1, Math.max(-1, edge)));
+  if (angle <= patchAngle) return altitude;
+  const gap = centerLen * (angle - patchAngle);
+  return Math.hypot(gap, altitude);
 }
 
 /**
@@ -229,7 +256,7 @@ function screenError(
   cache: Map<string, ChunkMetric>,
 ): number {
   const metric = cachedMetric(request, input, cache);
-  const distance = viewingDistance(input.cameraPosition, metric);
+  const distance = viewingDistance(input.cameraPosition, metric, input.groundRadius);
   return projectedPixels(metric.geometricError, distance, input.fovY, input.screenHeight);
 }
 
@@ -248,7 +275,7 @@ export interface ChunkLodScore {
 export function chunkLodScore(request: ChunkRequest, input: LodSelectionInput): ChunkLodScore {
   assertInput(input);
   const metric = chunkMetric(request, input.radius);
-  const distance = viewingDistance(input.cameraPosition, metric);
+  const distance = viewingDistance(input.cameraPosition, metric, input.groundRadius);
   return {
     screenError: projectedPixels(metric.geometricError, distance, input.fovY, input.screenHeight),
     distance,
@@ -442,7 +469,7 @@ export function selectChunkPlan(input: LodSelectionInput): ChunkPlan {
     const existing = scores.get(key);
     if (existing) return existing;
     const metric = cachedMetric(request, input, cache);
-    const distance = viewingDistance(input.cameraPosition, metric);
+    const distance = viewingDistance(input.cameraPosition, metric, input.groundRadius);
     const score = {
       screenError: projectedPixels(metric.geometricError, distance, input.fovY, input.screenHeight),
       distance,

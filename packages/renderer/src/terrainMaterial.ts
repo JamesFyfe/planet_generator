@@ -34,6 +34,8 @@ varying float vBiomeWeight;
 varying float vMaterialId;
 varying float vRiverMask;
 varying vec3 vWorldPos;
+varying vec3 vGrainPos;
+varying vec3 vSaltPos;
 varying vec3 vWorldNormal;
 
 vec3 paletteLookup(sampler2D tex, float count, float id) {
@@ -84,7 +86,7 @@ vec3 stratumBands(float seaHeight) {
   return mix(shale, sand, f);
 }
 
-vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldNormal) {
+vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPos, vec3 worldNormal) {
   vec3 color;
   if (seaHeight < 0.0) {
     float depth = clamp(-seaHeight / max(uAmplitude, 1.0), 0.0, 1.0);
@@ -110,7 +112,7 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
     } else if (abs(vMaterialId - 7.0) < 0.5) {
       vec3 salt = paletteLookup(uMaterialPalette, uMaterialCount, vMaterialId);
       color = mix(biome, salt, 0.94);
-      color *= mix(0.7, 1.0, saltCracks(worldPos));
+      color *= mix(0.7, 1.0, saltCracks(saltPos));
     } else if (abs(vMaterialId - 8.0) < 0.5) {
       vec3 ice = vec3(0.78, 0.90, 0.97);
       color = mix(biome, ice, 0.9);
@@ -126,8 +128,8 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 worldPos, vec3 worldN
     vec3 river = vec3(0.07, 0.28, 0.42);
     color = mix(color, river, clamp(vRiverMask, 0.0, 1.0) * 0.72);
   }
-  vec3 grain = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 90.0);
-  vec3 macro = sampleTriplanar(uTriplanarMap, worldPos, worldNormal, 1.0 / 4500.0);
+  vec3 grain = sampleTriplanar(uTriplanarMap, grainPos, worldNormal, 1.0 / 90.0);
+  vec3 macro = sampleTriplanar(uTriplanarMap, grainPos, worldNormal, 1.0 / 4500.0);
   vec3 tex = macro * 0.65 + grain * 0.35;
   color *= mix(vec3(1.0), tex * 2.0, 0.35);
   return color;
@@ -141,8 +143,15 @@ export interface TerrainReliefUniforms {
   uSunDirection: IUniform<Vector3>;
   /** 0 is airless. Day-side sky fill scales with this. */
   uAtmosphereDensity: IUniform<number>;
-  /** Planet-centered camera, meters. Added back onto the camera-relative vertex. */
+  /** Planet-centered camera, meters. Added back for the lighting direction. */
   uCameraWorld: IUniform<Vector3>;
+  /**
+   * Camera modulo 4500 m. The grain tile is 90 m and the macro tile is 4500 m,
+   * so this phase matches both without adding a 50 km coordinate in float32.
+   */
+  uGrainCamera: IUniform<Vector3>;
+  /** Camera modulo 377 m, the common period of the 13 m and 29 m salt grids. */
+  uSaltCamera: IUniform<Vector3>;
   uTriplanarMap: IUniform<DataTexture>;
   uBiomePalette: IUniform<DataTexture>;
   uMaterialPalette: IUniform<DataTexture>;
@@ -174,9 +183,9 @@ function mustReplace(source: string, needle: string, replacement: string, label:
  * Patches the standard material so slope and sea height drive the albedo,
  * then multiplies a triplanar placeholder.
  * Chunk vertices are camera-relative meters, which keeps the mesh matrix small.
- * `uCameraWorld` is the same camera that was subtracted, so the sample is the
- * planet-centered point. A shared edge subtracts and adds that one camera
- * from either chunk, and the grain does not slide when the camera moves.
+ * `uCameraWorld` restores the planet-centered direction used for daylight.
+ * Grain and salt use a camera phase wrapped in float64: adding the full
+ * camera in float32 steps by centimeters once the planet radius is large.
  */
 export function applyTerrainShader(
   shader: TerrainShaderSource,
@@ -187,6 +196,8 @@ export function applyTerrainShader(
   shader.uniforms.uSunDirection = uniforms.uSunDirection;
   shader.uniforms.uAtmosphereDensity = uniforms.uAtmosphereDensity;
   shader.uniforms.uCameraWorld = uniforms.uCameraWorld;
+  shader.uniforms.uGrainCamera = uniforms.uGrainCamera;
+  shader.uniforms.uSaltCamera = uniforms.uSaltCamera;
   shader.uniforms.uTriplanarMap = uniforms.uTriplanarMap;
   shader.uniforms.uBiomePalette = uniforms.uBiomePalette;
   shader.uniforms.uMaterialPalette = uniforms.uMaterialPalette;
@@ -197,6 +208,8 @@ export function applyTerrainShader(
     shader.vertexShader,
     "varying vec3 vViewPosition;",
     `uniform vec3 uCameraWorld;
+uniform vec3 uGrainCamera;
+uniform vec3 uSaltCamera;
 attribute float seaHeight;
 attribute float slope;
 attribute float biomeId;
@@ -212,6 +225,8 @@ varying float vBiomeWeight;
 varying float vMaterialId;
 varying float vRiverMask;
 varying vec3 vWorldPos;
+varying vec3 vGrainPos;
+varying vec3 vSaltPos;
 varying vec3 vWorldNormal;
 varying vec3 vViewPosition;`,
     "vertex view position",
@@ -227,7 +242,10 @@ vBiomeSecondary = biomeSecondary;
 vBiomeWeight = biomeWeight;
 vMaterialId = materialId;
 vRiverMask = riverMask;
-vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz + uCameraWorld;
+vec3 eye = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vWorldPos = eye + uCameraWorld;
+vGrainPos = eye + uGrainCamera;
+vSaltPos = eye + uSaltCamera;
 vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
     "begin_vertex",
   );
@@ -243,7 +261,7 @@ varying vec3 vViewPosition;`,
     shader.fragmentShader,
     "#include <color_fragment>",
     `#include <color_fragment>
-diffuseColor.rgb = terrainAlbedo(vSeaHeight, vSlope, vWorldPos, normalize(vWorldNormal));`,
+diffuseColor.rgb = terrainAlbedo(vSeaHeight, vSlope, vGrainPos, vSaltPos, normalize(vWorldNormal));`,
     "color_fragment",
   );
   shader.fragmentShader = mustReplace(
@@ -364,6 +382,8 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     uSunDirection: { value: new Vector3(1, 0, 0) },
     uAtmosphereDensity: { value: 1 },
     uCameraWorld: { value: new Vector3() },
+    uGrainCamera: { value: new Vector3() },
+    uSaltCamera: { value: new Vector3() },
     uTriplanarMap: { value: texture },
     uBiomePalette: { value: biomeTexture },
     uMaterialPalette: { value: materialTexture },
@@ -375,7 +395,7 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     metalness: 0,
     vertexColors: false,
   });
-  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v6";
+  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v7";
   cameraByMaterial.set(material, uniforms.uCameraWorld.value);
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);
