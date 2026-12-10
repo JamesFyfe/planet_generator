@@ -1,5 +1,11 @@
 import { BIOMES } from "./data/biomes";
-import { MATERIAL_SALT, MATERIAL_SAND, MATERIAL_STRATIFIED, MATERIALS } from "./data/materials";
+import {
+  MATERIAL_ICE,
+  MATERIAL_SALT,
+  MATERIAL_SAND,
+  MATERIAL_STRATIFIED,
+  MATERIALS,
+} from "./data/materials";
 import type { PlanetParams } from "./params";
 import type { PlanetSample } from "./sample";
 import { CONTINENT_SHELF_M, OCEAN_BASIN_M, tectonicActivity } from "./tectonics/fields";
@@ -41,6 +47,11 @@ export const DEBUG_CHANNEL_REGISTRY = [
   { id: "canyons", label: "Canyons", lit: false },
   { id: "dunes", label: "Dunes", lit: false },
   { id: "salt", label: "Salt flats", lit: false },
+  { id: "flow", label: "Flow", lit: false },
+  { id: "accumulation", label: "Accumulation", lit: false },
+  { id: "rivers", label: "Rivers", lit: false },
+  { id: "lakes", label: "Lakes", lit: false },
+  { id: "glaciers", label: "Glaciers", lit: false },
 ] as const satisfies readonly DebugChannelMeta[];
 
 export type DebugChannelId = (typeof DEBUG_CHANNEL_REGISTRY)[number]["id"];
@@ -118,6 +129,9 @@ function terrainColor(params: PlanetParams, sample: PlanetSample, slope: number)
     Math.min(params.radius * SHORE_RADIUS_FRACTION, params.amplitude * SHORE_AMPLITUDE_FRACTION),
     1,
   );
+  if (sample.materialId === MATERIAL_ICE && sample.seaRelativeHeight >= 0) {
+    return [0.82, 0.91, 0.96];
+  }
   if (sample.materialId === MATERIAL_SALT && sample.seaRelativeHeight >= 0) {
     return [0.94, 0.95, 0.92];
   }
@@ -355,6 +369,43 @@ const SALT_RIM: Rgb = [0.62, 0.64, 0.6];
 const SALT_BRIGHT: Rgb = [0.97, 0.98, 0.96];
 
 /** Salt coverage is the high half of the shared mask. */
+function flowColor(sample: PlanetSample): Rgb {
+  const magnitude = Math.hypot(sample.flowX, sample.flowY, sample.flowZ);
+  if (magnitude < 1e-4) return [0.08, 0.09, 0.12];
+  return [
+    (sample.flowX / magnitude) * 0.5 + 0.5,
+    (sample.flowY / magnitude) * 0.5 + 0.5,
+    (sample.flowZ / magnitude) * 0.5 + 0.5,
+  ];
+}
+
+function accumulationColor(accumulation: number): Rgb {
+  // One cell of rain is about 1e6 m². The ramp starts there so a trunk
+  // reads brighter than the hillslope that feeds it.
+  const t = clamp((Math.log10(Math.max(accumulation, 1)) - 6) / 3.5, 0, 1);
+  if (t < 0.35) return lerp([0.05, 0.06, 0.09], [0.1, 0.35, 0.62], t / 0.35);
+  return lerp([0.1, 0.35, 0.62], [0.96, 0.94, 0.72], (t - 0.35) / 0.65);
+}
+
+function riverColor(sample: PlanetSample): Rgb {
+  const mask = clamp(sample.riverMask, 0, 1);
+  if (mask < 0.04 && sample.delta < 0.5) return [0.07, 0.08, 0.1];
+  const body = lerp([0.05, 0.16, 0.28], [0.35, 0.78, 0.92], mask);
+  if (sample.delta > 0.5) return lerp(body, [0.55, 0.78, 0.62], 0.45);
+  return body;
+}
+
+function lakeColor(sample: PlanetSample): Rgb {
+  if (sample.lakeMask < 0.5) return [0.06, 0.07, 0.09];
+  return [0.18, 0.48, 0.78];
+}
+
+function glacierColor(glacier: number): Rgb {
+  const t = clamp(glacier, 0, 1);
+  if (t < 0.04) return [0.07, 0.08, 0.1];
+  return lerp([0.2, 0.32, 0.42], [0.9, 0.96, 1], t);
+}
+
 function saltColor(mask: number): Rgb {
   if (mask < 0.5) return SALT_NONE;
   const t = clamp((mask - 0.5) / 0.5, 0, 1);
@@ -410,6 +461,16 @@ export function colorForChannel(
       return duneColor(sample.featureMask);
     case "salt":
       return saltColor(sample.featureMask);
+    case "flow":
+      return flowColor(sample);
+    case "accumulation":
+      return accumulationColor(sample.accumulation);
+    case "rivers":
+      return riverColor(sample);
+    case "lakes":
+      return lakeColor(sample);
+    case "glaciers":
+      return glacierColor(sample.glacier);
     default: {
       const unknown: never = channel;
       throw new Error(`Unknown debug channel "${String(unknown)}"`);

@@ -3,8 +3,8 @@ import type { CubeFaceIndex } from "../cubeSphere";
 import type { Vec3 } from "../noise/domainWarp";
 
 /**
- * Samples along one edge of each cube face. Climate and hydrology append
- * channels to the same bake instead of allocating another map.
+ * Samples along one edge of each cube face. Climate and hydrology keep their
+ * own coarser cubemaps and read this one, instead of flooding the 512 grid.
  */
 export const BAKE_RESOLUTION = 512;
 

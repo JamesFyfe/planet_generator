@@ -18,8 +18,10 @@ describe("buildChunkPayload", () => {
     expect(first.boundingRadius).toBe(second.boundingRadius);
     expect(first.lit).toBe(true);
     const buffers = chunkPayloadBuffers(first);
-    // Positions, normals, colors, indices, sea, slope, and the four biome buffers.
-    expect(buffers).toHaveLength(10);
+    // Positions, normals, colors, indices, sea, slope, four biome buffers, river mask, water.
+    expect(buffers).toHaveLength(12);
+    expect(first.riverMask).toBeDefined();
+    expect(first.waterLevel).toBeDefined();
     expect(first.slope).toBeDefined();
     expect(first.seaRelativeHeight).toBeDefined();
     expect(first.biomeId).toBeDefined();

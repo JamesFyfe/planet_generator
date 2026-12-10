@@ -130,6 +130,10 @@ export const PLANET_PRESETS = [
       craterRim: 0.22,
       volcanoDensity: 0,
       volcanicActivity: 0,
+      riverDensity: 0,
+      rainfallScale: 0,
+      carvingStrength: 0,
+      glacierExtent: 0,
     }),
   },
   {
@@ -164,6 +168,9 @@ export const PLANET_PRESETS = [
       volcanoMaxHeight: 5_200,
       calderaChance: 0.42,
       lavaFlowLength: 26_000,
+      riverDensity: 0,
+      carvingStrength: 0,
+      glacierExtent: 0,
     }),
   },
   {

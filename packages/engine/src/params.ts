@@ -1,4 +1,4 @@
-export const PLANET_PARAMS_VERSION = 10;
+export const PLANET_PARAMS_VERSION = 11;
 
 export interface ParamMeta {
   key: string;
@@ -622,6 +622,51 @@ export const PLANET_PARAM_REGISTRY = [
     default: 0,
     step: 0.01,
     group: "Islands",
+  },
+  {
+    key: "riverDensity",
+    label: "River density",
+    min: 0,
+    max: 1,
+    default: 0.55,
+    step: 0.01,
+    group: "Hydrology",
+  },
+  {
+    key: "rainfallScale",
+    label: "Rainfall scale",
+    min: 0,
+    max: 4,
+    default: 1,
+    step: 0.05,
+    group: "Hydrology",
+  },
+  {
+    key: "lakeSizeThreshold",
+    label: "Lake size (m²)",
+    min: 0,
+    max: 400_000_000,
+    default: 12_000_000,
+    step: 1_000_000,
+    group: "Hydrology",
+  },
+  {
+    key: "carvingStrength",
+    label: "Carving (m)",
+    min: 0,
+    max: 2_000,
+    default: 220,
+    step: 10,
+    group: "Hydrology",
+  },
+  {
+    key: "glacierExtent",
+    label: "Glacier extent",
+    min: 0,
+    max: 2,
+    default: 1,
+    step: 0.05,
+    group: "Hydrology",
   },
 ] as const satisfies readonly ParamMeta[];
 

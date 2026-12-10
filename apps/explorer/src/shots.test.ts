@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sunDirection } from "@planet/renderer";
 import { spherical } from "./orbit";
-import { findShorePose, findSunsetPose } from "./shots";
+import { findFieldPose, findShorePose, findSunsetPose } from "./shots";
 
 describe("screenshot poses", () => {
   it("puts sunset on land at the terminator, looking toward the sun", () => {
@@ -27,5 +27,18 @@ describe("screenshot poses", () => {
     const radial = spherical(1, pose.theta, pose.phi);
     expect(Math.abs(radial.x)).toBeLessThan(0.2);
     expect(pose.pitch).toBeLessThan(1);
+  });
+
+  it("frames the highest field score in daylight", () => {
+    const pose = findFieldPose(
+      (dir) => ({ height: 100, score: dir.z, glance: { x: 0, y: 0, z: 1 } }),
+      10_000,
+      200,
+      0,
+      24,
+    );
+    const radial = spherical(1, pose.theta, pose.phi);
+    expect(radial.z).toBeGreaterThan(0.9);
+    expect(pose.distance).toBeGreaterThan(10_000);
   });
 });

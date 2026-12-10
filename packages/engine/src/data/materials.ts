@@ -31,6 +31,7 @@ export const MATERIALS = [
   },
   { id: "sand", index: 6, label: "Sand", color: [0.84, 0.7, 0.42], emissive: 0 },
   { id: "salt", index: 7, label: "Salt", color: [0.95, 0.96, 0.93], emissive: 0 },
+  { id: "ice", index: 8, label: "Ice", color: [0.78, 0.9, 0.96], emissive: 0 },
 ] as const satisfies readonly MaterialDef[];
 
 export type MaterialId = (typeof MATERIALS)[number]["id"];
@@ -48,6 +49,8 @@ export const MATERIAL_STRATIFIED = 5;
 export const MATERIAL_SAND = 6;
 /** Salt flats. The terrain shader draws a fine crack network on this row. */
 export const MATERIAL_SALT = 7;
+/** Glacier ice. The terrain shader keeps this row cold and smooth. */
+export const MATERIAL_ICE = 8;
 
 const MATERIAL_BY_INDEX = new Map<number, (typeof MATERIALS)[number]>(
   MATERIALS.map((material) => [material.index, material]),

@@ -1,6 +1,8 @@
 import { sampleClimate } from "./climate/bake";
 import { applyFeatureHeight, applyFeatureSurface } from "./features/compose";
 import type { SampleDetail } from "./features/compose";
+import { iceMaterial, sampleGlacier, sampleHydrology } from "./hydrology/bake";
+import type { HydrologySample } from "./hydrology/bake";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
 import { terrainHeight } from "./terrain";
@@ -52,6 +54,28 @@ export interface PlanetSample {
    * half, so those two debug views can share this one value.
    */
   featureMask: number;
+  /** Meters carved out of the macro height before detail noise. */
+  carve: number;
+  /** 0 off a channel, 1 on the thalweg. */
+  riverMask: number;
+  /** Channel width, meters. */
+  riverWidth: number;
+  /** Unit tangent of the drainage direction. Zero in the ocean. */
+  flowX: number;
+  flowY: number;
+  flowZ: number;
+  /** Rainfall-weighted upstream area, square meters. */
+  accumulation: number;
+  /** 1 inside a lake large enough to draw. */
+  lakeMask: number;
+  /** Absolute lake surface, meters. 0 outside a drawn lake. */
+  lakeLevel: number;
+  /** 0 no ice, 1 a glacier. */
+  glacier: number;
+  /** 1 where a river widens into the sea. */
+  delta: number;
+  /** Absolute inland water surface. NaN on dry land. */
+  waterLevel: number;
 }
 
 export interface SurfaceFrame {
@@ -89,21 +113,31 @@ function fieldsFor(params: PlanetParams, bake?: GlobalBake): GlobalBake {
 }
 
 /**
- * Tectonic shelf, then layered detail, then feature stamps, in meters.
- * The shelf is the continent and the boundary belts. Layered noise stays
- * inside `amplitude`. Stamps run in `FEATURE_LAYERS` order and are zero when
- * every layer's list is empty. Direction-only sampling keeps cube edges and
- * poles seamless.
+ * Tectonic shelf, minus the baked river valley, then layered detail, then
+ * feature stamps. Detail stays on top of the carve so a slider for hills
+ * does not rebake the rivers. The thalweg keeps less of that detail so the
+ * channel is not erased. Stamps run in `FEATURE_LAYERS` order.
  */
+function carvedBase(
+  params: PlanetParams,
+  unitDir: Vec3,
+  bake: GlobalBake | undefined,
+  hydro: HydrologySample,
+): number {
+  const tectonic = fieldsFor(params, bake).sample(unitDir);
+  const detail = terrainHeight(params, unitDir) * (1 - 0.45 * hydro.riverMask);
+  return tectonic.height - hydro.carve + detail;
+}
+
 function heightAt(
   params: PlanetParams,
   unitDir: Vec3,
   bake?: GlobalBake,
   detail?: SampleDetail,
 ): number {
-  const tectonic = fieldsFor(params, bake).sample(unitDir);
-  const base = tectonic.height + terrainHeight(params, unitDir);
-  return applyFeatureHeight(params, unitDir, base, detail).height;
+  const hydro = sampleHydrology(params, unitDir);
+  return applyFeatureHeight(params, unitDir, carvedBase(params, unitDir, bake, hydro), detail)
+    .height;
 }
 
 function assertRadius(radius: number): void {
@@ -121,10 +155,16 @@ export function sampleDirection(
   const direction = normalize(dir);
   const fields = fieldsFor(params, bake);
   const tectonic = fields.sample(direction);
-  const base = tectonic.height + terrainHeight(params, direction);
-  const featured = applyFeatureHeight(params, direction, base, detail);
+  const hydro = sampleHydrology(params, direction);
+  const featured = applyFeatureHeight(
+    params,
+    direction,
+    carvedBase(params, direction, fields, hydro),
+    detail,
+  );
   const seaRelativeHeight = featured.height - params.seaLevel;
   const climate = sampleClimate(params, direction, seaRelativeHeight);
+  const glacier = sampleGlacier(params, direction, seaRelativeHeight, climate.moisture);
   const surface = applyFeatureSurface(
     params,
     direction,
@@ -147,7 +187,20 @@ export function sampleDirection(
     hotspot: tectonic.hotspot,
     ...climate,
     ...surface,
+    materialId: iceMaterial(surface.materialId, glacier, seaRelativeHeight),
     featureMask: featured.featureMask,
+    carve: hydro.carve,
+    riverMask: hydro.riverMask,
+    riverWidth: hydro.riverWidth,
+    flowX: hydro.flowX,
+    flowY: hydro.flowY,
+    flowZ: hydro.flowZ,
+    accumulation: hydro.accumulation,
+    lakeMask: hydro.lakeMask,
+    lakeLevel: hydro.lakeLevel,
+    glacier,
+    delta: hydro.delta,
+    waterLevel: hydro.waterLevel,
   };
 }
 
@@ -186,6 +239,7 @@ export function surfaceFrame(params: PlanetParams, dir: Vec3, bake?: GlobalBake)
   const normal = normalize(cross(sub(aheadT, position), sub(aheadB, position)));
   const slope = Math.acos(clamp(dot(normal, direction), -1, 1));
   const climate = sampleClimate(params, direction, sampled.seaRelativeHeight, slope);
+  const glacier = sampleGlacier(params, direction, sampled.seaRelativeHeight, climate.moisture);
   const surface = applyFeatureSurface(params, direction, {
     biomeId: climate.biomeId,
     secondaryBiomeId: climate.secondaryBiomeId,
@@ -196,7 +250,9 @@ export function surfaceFrame(params: PlanetParams, dir: Vec3, bake?: GlobalBake)
     ...sampled,
     ...climate,
     ...surface,
+    materialId: iceMaterial(surface.materialId, glacier, sampled.seaRelativeHeight),
     featureMask: sampled.featureMask,
+    glacier,
   };
   return { direction, position, normal, slope, sample };
 }

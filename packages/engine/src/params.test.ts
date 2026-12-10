@@ -76,6 +76,11 @@ describe("planet parameter registry", () => {
       "saltFlatFrequency",
       "shelfWidth",
       "archipelagoDensity",
+      "riverDensity",
+      "rainfallScale",
+      "lakeSizeThreshold",
+      "carvingStrength",
+      "glacierExtent",
     ]);
     expect(new Set(PLANET_PARAM_REGISTRY.map((param) => param.group))).toEqual(
       new Set([
@@ -97,6 +102,7 @@ describe("planet parameter registry", () => {
         "Dunes",
         "Salt flats",
         "Islands",
+        "Hydrology",
       ]),
     );
   });

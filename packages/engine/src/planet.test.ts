@@ -95,30 +95,42 @@ describe("sample(dir)", () => {
   it("locks a sample so the field cannot drift silently", () => {
     expect(createPlanet(defaultPlanetParams()).sample({ x: 0.2, y: -0.4, z: 0.5 }))
       .toMatchInlineSnapshot(`
-      {
-        "biomeId": 11,
-        "biomeWeight": 1,
-        "boundary": 4,
-        "boundaryDistance": 0.0757851783931255,
-        "continentality": 0.2846341729164127,
-        "crust": 1,
-        "featureMask": 0,
-        "height": 191.5180687648201,
-        "hotspot": 0,
-        "materialId": 1,
-        "moisture": 0.31171497055329345,
-        "oceanDistance": 3436.116796875005,
-        "plateId": 7,
-        "rainfall": 0.08791220800849238,
-        "seaRelativeHeight": 191.5180687648201,
-        "secondaryBiomeId": 5,
-        "temperature": 15.980987712788192,
-        "uplift": -44.04867946624756,
-        "windX": -0.9258295834048063,
-        "windY": -0.37663617304595737,
-        "windZ": 0.031381135189450834,
-      }
-    `);
+        {
+          "accumulation": 39946.14453125,
+          "biomeId": 11,
+          "biomeWeight": 1,
+          "boundary": 4,
+          "boundaryDistance": 0.0757851783931255,
+          "carve": 0,
+          "continentality": 0.2846341729164127,
+          "crust": 1,
+          "delta": 0,
+          "featureMask": 0,
+          "flowX": 0.6637055408730952,
+          "flowY": 0.6958609531266455,
+          "flowZ": 0.2743583221410073,
+          "glacier": 0,
+          "height": 191.5180687648201,
+          "hotspot": 0,
+          "lakeLevel": 0,
+          "lakeMask": 0,
+          "materialId": 1,
+          "moisture": 0.31171497055329345,
+          "oceanDistance": 3436.116796875005,
+          "plateId": 7,
+          "rainfall": 0.08791220800849238,
+          "riverMask": 0,
+          "riverWidth": 0,
+          "seaRelativeHeight": 191.5180687648201,
+          "secondaryBiomeId": 5,
+          "temperature": 15.980987712788192,
+          "uplift": -44.04867946624756,
+          "waterLevel": NaN,
+          "windX": -0.9258295834048063,
+          "windY": -0.37663617304595737,
+          "windZ": 0.031381135189450834,
+        }
+      `);
   });
 
   it("changes when the seed changes", () => {
@@ -397,7 +409,8 @@ describe("planet mesh", () => {
     const slope = buildPlanetMesh(createPlanet(defaultPlanetParams()), "slope", 2);
 
     expect(taller.positions).not.toEqual(base.positions);
-    expect(flooded.positions).toEqual(base.positions);
+    // Sea level moves the ocean mask, so the baked rivers and valleys move with it.
+    expect(flooded.positions).not.toEqual(base.positions);
     expect(flooded.colors).not.toEqual(base.colors);
     expect(height.positions).toEqual(base.positions);
     expect(slope.positions).toEqual(base.positions);
@@ -444,10 +457,16 @@ describe("debug channels", () => {
       "canyons",
       "dunes",
       "salt",
+      "flow",
+      "accumulation",
+      "rivers",
+      "lakes",
+      "glaciers",
     ]);
     expect(isDebugChannelId("height")).toBe(true);
     expect(isDebugChannelId("biome")).toBe(true);
-    expect(isDebugChannelId("rivers")).toBe(false);
+    expect(isDebugChannelId("rivers")).toBe(true);
+    expect(isDebugChannelId("not-a-channel")).toBe(false);
   });
 
   it("colors ocean, shore, land, and high ground differently", () => {
@@ -503,5 +522,17 @@ function landSample(seaRelativeHeight: number): PlanetSample {
     biomeWeight: 1,
     materialId: 0,
     featureMask: 0,
+    carve: 0,
+    riverMask: 0,
+    riverWidth: 0,
+    flowX: 0,
+    flowY: 0,
+    flowZ: 0,
+    accumulation: 0,
+    lakeMask: 0,
+    lakeLevel: 0,
+    glacier: 0,
+    delta: 0,
+    waterLevel: Number.NaN,
   };
 }

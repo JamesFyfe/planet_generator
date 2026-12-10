@@ -35,6 +35,9 @@ describe("terrain material", () => {
     expect(shader.fragmentShader).toContain("abs(vMaterialId - 6.0) < 0.5");
     expect(shader.fragmentShader).toContain("abs(vMaterialId - 7.0) < 0.5");
     expect(shader.fragmentShader).toContain("saltCracks");
+    expect(shader.fragmentShader).toContain("abs(vMaterialId - 8.0) < 0.5");
+    expect(shader.vertexShader).toContain("attribute float riverMask");
+    expect(shader.fragmentShader).toContain("vRiverMask");
     expect(shader.fragmentShader).toContain("uTriplanarMap");
     expect(shader.fragmentShader).toContain("materialGlow");
     expect(shader.fragmentShader).toContain(

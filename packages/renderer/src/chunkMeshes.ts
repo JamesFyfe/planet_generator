@@ -40,6 +40,10 @@ export interface ChunkMeshPayload {
   /** Weight of the primary biome. The remainder is the secondary. */
   biomeWeight?: Float32Array;
   materialId?: Float32Array;
+  /** Channel coverage. The lit shader tints the thalweg. */
+  riverMask?: Float32Array;
+  /** Absolute inland water surface per vertex. NaN is dry. Skirts are ignored. */
+  waterLevel?: Float32Array;
   /** Surface grid edge length, including the shared border. Water ignores skirts. */
   gridSize?: number;
   planetRadius?: number;
@@ -247,6 +251,10 @@ export function createChunkMeshManager(
     geometry.setAttribute(
       "materialId",
       new BufferAttribute(payload.materialId ?? new Float32Array(vertexCount), 1),
+    );
+    geometry.setAttribute(
+      "riverMask",
+      new BufferAttribute(payload.riverMask ?? new Float32Array(vertexCount), 1),
     );
     const mesh = new Mesh(
       geometry,

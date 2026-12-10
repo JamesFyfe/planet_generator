@@ -150,3 +150,59 @@ export function findShorePose(
     timeSeconds: daytime,
   };
 }
+
+export interface FieldSample {
+  height: number;
+  score: number;
+  glance: Vec3;
+}
+
+/**
+ * Highest-scoring sample on a fixed latitude/longitude grid, in daylight.
+ * River, lake, and glacier frames all use this so the shot does not depend
+ * on where the camera happened to be.
+ */
+export function findFieldPose(
+  sample: (dir: Vec3) => FieldSample,
+  radius: number,
+  clearance: number,
+  tiltDegrees = 23.4,
+  periodHours = 24,
+  pitch = 0.62,
+  rows = 28,
+  cols = 56,
+): ShotPose {
+  let best: { dir: Vec3; score: number; height: number; glance: Vec3 } | null = null;
+  for (let j = 1; j < rows - 1; j++) {
+    const phi = (j / rows) * Math.PI;
+    for (let i = 0; i < cols; i++) {
+      const theta = (i / cols) * Math.PI * 2;
+      const dir = spherical(1, theta, phi);
+      const here = sample(dir);
+      if (!(here.score > (best?.score ?? 0))) continue;
+      best = { dir, score: here.score, height: here.height, glance: here.glance };
+    }
+  }
+  const dir = best?.dir ?? { x: 1, y: 0, z: 0 };
+  let daytime = periodHours * 3600 * 0.3;
+  let bestElev = -2;
+  const period = periodHours * 3600;
+  for (let stepIndex = 0; stepIndex < 24; stepIndex++) {
+    const time = (stepIndex / 24) * period;
+    const sun = sunDirection(tiltDegrees, periodHours, time);
+    const elev = dir.x * sun.x + dir.y * sun.y + dir.z * sun.z;
+    if (elev > bestElev) {
+      bestElev = elev;
+      daytime = time;
+    }
+  }
+  const hint = best?.glance ?? { x: dir.z, y: 0, z: -dir.x };
+  const glance = Math.hypot(hint.x, hint.y, hint.z) > 1e-4 ? hint : { x: dir.z, y: 0, z: -dir.x };
+  return {
+    ...orbitAngles(dir),
+    distance: radius + (best?.height ?? 0) + clearance,
+    glance: tangentToward(dir, glance),
+    pitch,
+    timeSeconds: daytime,
+  };
+}
