@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CHUNK_GRID_SIZE, buildChunk, chunkGridStepMeters, chunkVertexDirection } from "./chunk";
 import type { ChunkRequest } from "./chunk";
 import { climateCellDirection } from "./climate/grid";
+import { cubeFacePoint } from "./cubeSphere";
 import { createPlanet } from "./planet";
 import { defaultPlanetParams } from "./params";
 import { hydrologyBake } from "./hydrology/bake";
@@ -68,9 +69,12 @@ describe("ground query", () => {
         }
       }
       if (!lake && bake.grid.renderLake[index]) {
-        const sample = planet.sample(dir);
+        // The bake stores this cell. Sampling has to use the same cube
+        // projection the mesh uses; the spherified center can fall next door.
+        const at = cellDirection(index, bake.resolution);
+        const sample = planet.sample(at);
         if (Number.isFinite(sample.waterLevel) && sample.waterLevel > sample.height + 0.2) {
-          const hit = queryGround(planet, dir);
+          const hit = queryGround(planet, at);
           expect(hit.waterHeight).toBeCloseTo(sample.waterLevel, 4);
           expect(hit.waterDepth).toBeCloseTo(sample.waterLevel - sample.height, 4);
           lake = true;
@@ -137,3 +141,16 @@ describe("ground query", () => {
     expect(length(state.position)).toBeGreaterThan(planet.params.radius * 0.5);
   });
 });
+
+function cellDirection(index: number, resolution: number): Vec3 {
+  const perFace = resolution * resolution;
+  const face = Math.floor(index / perFace);
+  const local = index - face * perFace;
+  const y = Math.floor(local / resolution);
+  const x = local % resolution;
+  const u = -1 + ((x + 0.5) * 2) / resolution;
+  const v = -1 + ((y + 0.5) * 2) / resolution;
+  const cube = cubeFacePoint(face, u, v);
+  const length = Math.hypot(cube.x, cube.y, cube.z) || 1;
+  return { x: cube.x / length, y: cube.y / length, z: cube.z / length };
+}

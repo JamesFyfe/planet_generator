@@ -1,8 +1,40 @@
 import { climateCellCount } from "../climate/grid";
 import { HYDRO_NEIGHBOR_SLOTS, hydroNeighbors } from "./neighbors";
 
-/** Pits shallower than this stay part of the hillslope. Deeper ones become lakes. */
+/** Pits shallower than this stay part of the hillslope. Deeper ones can route flow. */
 const DEPRESSION_M = 0.2;
+
+/**
+ * A closed dent shallower than this is the flood epsilon or a noise nick,
+ * not a body of standing water.
+ */
+const MIN_LAKE_DEPTH_M = 40;
+
+/**
+ * Rise/run of the bed. About six degrees. A hollow steeper than this is a
+ * mountainside, and the water would run off instead of ponding.
+ */
+const MAX_BED_SLOPE = 0.11;
+
+/**
+ * How far above the lowest visible ground a cell can sit and still be the
+ * floor. Slopes and summits inside the same shelf pit are higher than this.
+ */
+const VISIBLE_FLOOR_M = 120;
+
+/**
+ * Outer shell, in cells, past the flooded basin. The cells against a crater
+ * rim are still the summit; the mountain falls away a few cells further out.
+ * A valley's surroundings stay above the floor at this distance.
+ */
+const PERCH_RING = 6;
+const PERCH_SHELL = 5;
+
+/**
+ * Share of the surrounding land that sits well below the floor. One outlet
+ * gorge stays under this. A peak or a bench on a mountainside does not.
+ */
+const MAX_PERCHED_FRACTION = 0.4;
 
 /**
  * Added each flood step so a flat spill still has a unique downhill.
@@ -15,8 +47,14 @@ const ARID_RAIN = 0.055;
 
 export interface HydroInput {
   resolution: number;
-  /** Absolute elevation, meters, one value per cubemap cell. */
+  /** Absolute elevation, meters, one value per cubemap cell. Flow uses this. */
   height: Float32Array;
+  /**
+   * Elevation the mesh actually draws, before river carve and feature stamps.
+   * Lakes are accepted on this so a pit in the shelf is not water on a peak.
+   * Omit it to test lakes on `height`.
+   */
+  surface?: Float32Array;
   /** Climate rainfall in the bake's 0–1 units. */
   rainfall: Float32Array;
   /** Surface temperature, °C. Used for the ice mask. */
@@ -86,6 +124,7 @@ export function simulateHydrology(input: HydroInput): HydroGrid {
   const { resolution } = input;
   const count = climateCellCount(resolution);
   if (input.height.length < count) throw new Error("hydrology height is short");
+  if (input.surface && input.surface.length < count) throw new Error("hydrology surface is short");
   const neighbors = hydroNeighbors(resolution);
   const cellSize = (Math.max(input.radius, 1) * Math.PI) / 2 / resolution;
   const area = cellSize * cellSize;
@@ -343,6 +382,8 @@ function labelLakes(
   const count = pit.length;
   const seen = new Uint8Array(count);
   const member = new Uint8Array(count);
+  const dist = new Int16Array(count);
+  dist.fill(-1);
   const queue: number[] = [];
   const component: number[] = [];
   let lakeId = 0;
@@ -375,21 +416,203 @@ function labelLakes(
     }
     const id = lakeId;
     lakeId += 1;
-    const keep = component.length * area >= Math.max(input.lakeSizeThreshold, 0);
+    for (const index of component) member[index] = 1;
+    const outlet = basinOutlet(component, member, neighbors, input.height, spill);
+    const cellSize = Math.sqrt(area);
+    const holds = basinHoldsWater(
+      input,
+      component,
+      member,
+      neighbors,
+      input.height,
+      outlet.floor,
+      outlet.depth,
+      cellSize,
+      dist,
+    );
+    const keep = holds && component.length * area >= Math.max(input.lakeSizeThreshold, 0);
     const meanRain = rain / component.length;
     const closed = keep && meanRain * scale < ARID_RAIN;
+    const visibleFloor = lowest(component, input.surface ?? input.height);
     for (const index of component) {
       lake[index] = id;
-      member[index] = 1;
-      if (keep) {
+      if (
+        keep &&
+        (input.height[index] ?? 0) < outlet.spill - 0.2 &&
+        onVisibleFloor(input, index, neighbors, visibleFloor, cellSize)
+      ) {
         renderLake[index] = 1;
-        lakeLevel[index] = spill;
+        lakeLevel[index] = outlet.spill;
       }
       if (closed) terminal[index] = 1;
     }
     if (closed) directToSink(component, deepest, neighbors, member, flow);
     for (const index of component) member[index] = 0;
   }
+}
+
+/**
+ * Water sits at the lowest cell on the rim. That is the outlet. The flood
+ * spill is only a fallback when the pit has no neighbor, which a cubemap
+ * pit does not.
+ */
+function basinOutlet(
+  component: readonly number[],
+  member: Uint8Array,
+  neighbors: Int32Array,
+  elevation: Float32Array,
+  filledSpill: number,
+): { floor: number; spill: number; depth: number } {
+  let floor = Number.POSITIVE_INFINITY;
+  let spill = Number.POSITIVE_INFINITY;
+  for (const index of component) {
+    const here = elevation[index] ?? 0;
+    if (here < floor) floor = here;
+    const base = index * HYDRO_NEIGHBOR_SLOTS;
+    for (let slot = 0; slot < HYDRO_NEIGHBOR_SLOTS; slot++) {
+      const next = neighbors[base + slot] ?? -1;
+      if (next < 0 || member[next]) continue;
+      const rim = elevation[next] ?? 0;
+      if (rim < spill) spill = rim;
+    }
+  }
+  if (!Number.isFinite(floor)) floor = 0;
+  if (!Number.isFinite(spill)) spill = filledSpill;
+  return { floor, spill, depth: spill - floor };
+}
+
+/**
+ * A lake needs a flat bed in a hole. Steep beds are slope hollows. A ring of
+ * land below the floor means the hole sits on a peak or a ledge, and the
+ * water would have spilled down the mountain.
+ */
+function basinHoldsWater(
+  input: HydroInput,
+  component: readonly number[],
+  member: Uint8Array,
+  neighbors: Int32Array,
+  elevation: Float32Array,
+  floor: number,
+  depth: number,
+  cellSize: number,
+  dist: Int16Array,
+): boolean {
+  if (!(depth >= MIN_LAKE_DEPTH_M) || !(cellSize > 0)) return false;
+  const bedLimit = floor + Math.max(12, depth * 0.35);
+  const bed: number[] = [];
+  for (const index of component) {
+    if ((elevation[index] ?? 0) <= bedLimit) bed.push(index);
+  }
+  if (bed.length < 3) return false;
+  const slopes: number[] = [];
+  for (const index of bed) {
+    const here = elevation[index] ?? 0;
+    const base = index * HYDRO_NEIGHBOR_SLOTS;
+    for (let slot = 0; slot < HYDRO_NEIGHBOR_SLOTS; slot++) {
+      const next = neighbors[base + slot] ?? -1;
+      if (next < index || !member[next]) continue;
+      if ((elevation[next] ?? 0) > bedLimit) continue;
+      const step = slot < 4 ? cellSize : cellSize * Math.SQRT2;
+      slopes.push(Math.abs(here - (elevation[next] ?? 0)) / step);
+    }
+  }
+  if (median(slopes) > MAX_BED_SLOPE) return false;
+  return !perched(component, neighbors, elevation, input.seaLevel, floor, depth, dist);
+}
+
+function perched(
+  component: readonly number[],
+  neighbors: Int32Array,
+  elevation: Float32Array,
+  seaLevel: number,
+  floor: number,
+  depth: number,
+  dist: Int16Array,
+): boolean {
+  const queue: number[] = [];
+  const touched: number[] = [];
+  for (const index of component) {
+    dist[index] = 0;
+    touched.push(index);
+    queue.push(index);
+  }
+  const drop = Math.max(40, depth * 0.25);
+  let outside = 0;
+  let below = 0;
+  let head = 0;
+  while (head < queue.length) {
+    const index = queue[head] ?? 0;
+    head += 1;
+    const here = dist[index] ?? 0;
+    if (here >= PERCH_RING) continue;
+    const base = index * HYDRO_NEIGHBOR_SLOTS;
+    for (let slot = 0; slot < HYDRO_NEIGHBOR_SLOTS; slot++) {
+      const next = neighbors[base + slot] ?? -1;
+      if (next < 0 || dist[next] >= 0) continue;
+      const step = here + 1;
+      dist[next] = step;
+      touched.push(next);
+      queue.push(next);
+      if (step < PERCH_SHELL || (elevation[next] ?? 0) < seaLevel) continue;
+      outside += 1;
+      if ((elevation[next] ?? 0) < floor - drop) below += 1;
+    }
+  }
+  for (const index of touched) dist[index] = -1;
+  if (outside < 6) return false;
+  return below / outside > MAX_PERCHED_FRACTION;
+}
+
+/**
+ * The shelf pit can cover a whole valley, including the peaks noise builds
+ * inside it. Water stays on the low, gentle ground.
+ */
+function onVisibleFloor(
+  input: HydroInput,
+  index: number,
+  neighbors: Int32Array,
+  floor: number,
+  cellSize: number,
+): boolean {
+  const surface = input.surface;
+  if (!surface) return true;
+  if ((surface[index] ?? 0) > floor + VISIBLE_FLOOR_M) return false;
+  return cellSlope(index, surface, neighbors, cellSize) <= MAX_BED_SLOPE;
+}
+
+function lowest(component: readonly number[], elevation: Float32Array): number {
+  let floor = Number.POSITIVE_INFINITY;
+  for (const index of component) {
+    const here = elevation[index] ?? 0;
+    if (here < floor) floor = here;
+  }
+  return Number.isFinite(floor) ? floor : 0;
+}
+
+function cellSlope(
+  index: number,
+  elevation: Float32Array,
+  neighbors: Int32Array,
+  cellSize: number,
+): number {
+  const here = elevation[index] ?? 0;
+  const slopes: number[] = [];
+  const base = index * HYDRO_NEIGHBOR_SLOTS;
+  for (let slot = 0; slot < HYDRO_NEIGHBOR_SLOTS; slot++) {
+    const next = neighbors[base + slot] ?? -1;
+    if (next < 0) continue;
+    const step = slot < 4 ? cellSize : cellSize * Math.SQRT2;
+    slopes.push(Math.abs(here - (elevation[next] ?? 0)) / step);
+  }
+  return median(slopes);
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return Number.POSITIVE_INFINITY;
+  values.sort((a, b) => a - b);
+  const mid = values.length >> 1;
+  if (values.length % 2 === 1) return values[mid] ?? Number.POSITIVE_INFINITY;
+  return ((values[mid - 1] ?? 0) + (values[mid] ?? 0)) / 2;
 }
 
 function directToSink(

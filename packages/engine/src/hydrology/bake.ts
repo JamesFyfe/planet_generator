@@ -11,6 +11,7 @@ import { seaLevelTemperatureC, surfaceTemperatureC } from "../climate/temperatur
 import { simplex3 } from "../noise";
 import type { Vec3 } from "../noise/domainWarp";
 import { PLANET_PARAM_REGISTRY, type PlanetParams } from "../params";
+import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
 import { add, angularDistance, clamp, cross, dot, normalize, scale, sub } from "../vec3";
 import { HYDRO_NEIGHBOR_SLOTS } from "./neighbors";
@@ -37,14 +38,21 @@ export interface HydrologySample {
   lakeLevel: number;
   glacier: number;
   delta: number;
-  /** Absolute inland water surface. NaN on dry land and under the ocean. */
+  /** Absolute inland water surface in tectonic meters. NaN on dry land and under the ocean. */
   waterLevel: number;
+  /**
+   * River water above the rendered bed, in meters. 0 off a channel.
+   * The absolute `waterLevel` is the tectonic thalweg; detail noise is added
+   * later, so the mesh uses this thickness on the final height instead.
+   */
+  clearance: number;
 }
 
 export interface HydrologyBake {
   readonly resolution: number;
   readonly grid: HydroGrid;
   readonly direction: Float32Array;
+  /** Tectonic shelf the rivers drain, before layered terrain and feature stamps. */
   readonly macroHeight: Float32Array;
   readonly radius: number;
   readonly seaLevel: number;
@@ -66,6 +74,7 @@ const EMPTY_SAMPLE: HydrologySample = {
   glacier: 0,
   delta: 0,
   waterLevel: Number.NaN,
+  clearance: 0,
 };
 
 const CACHE_LIMIT = 4;
@@ -108,6 +117,7 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
   const plates = getGlobalBake(params);
   const climate = climateBake(params);
   const height = new Float32Array(count);
+  const surface = new Float32Array(count);
   const rainfall = new Float32Array(count);
   const moisture = new Float32Array(count);
   const temperature = new Float32Array(count);
@@ -119,7 +129,11 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
     direction[offset + 1] = dir.y;
     direction[offset + 2] = dir.z;
     const macro = plates.sample(dir).height;
+    // Rivers stay on the shelf. The shelf is smooth enough to gather a
+    // catchment. Lakes also have to be holes in the terrain the mesh draws,
+    // or a shelf pit is water on a mountain.
     height[index] = macro;
+    surface[index] = macro + terrainHeight(params, dir);
     const sample = bilinearSample(dir, climate.resolution);
     rainfall[index] = Math.max(0, bilinearScalar(climate.rainfall, sample));
     moisture[index] = clamp(bilinearScalar(climate.moisture, sample), 0, 1);
@@ -129,6 +143,7 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
   const grid = simulateHydrology({
     resolution,
     height,
+    surface,
     rainfall,
     temperature,
     moisture,
@@ -191,6 +206,7 @@ function sampleBake(bake: HydrologyBake, dir: Vec3): HydrologySample {
   let riverWidth = 0;
   let delta = 0;
   let waterLevel = Number.NaN;
+  let clearance = 0;
   let flow = flowVector(bake, index);
 
   const consider = (cell: number) => {
@@ -222,7 +238,10 @@ function sampleBake(bake: HydrologyBake, dir: Vec3): HydrologySample {
     const macroB = next >= 0 ? (bake.macroHeight[next] ?? macroA) : macroA;
     const depthB = next >= 0 ? (grid.depth[next] ?? depth) : depth;
     const bed = macroA + (macroB - macroA) * hit.along - (depth + (depthB - depth) * hit.along);
-    waterLevel = bed + Math.min(4, Math.max(depth, 1.5) * 0.2);
+    // A few meters of water. The tectonic bed is only the reference; the
+    // rendered surface sits this far above the final terrain.
+    clearance = Math.min(4, Math.max(depth, 1.5) * 0.2);
+    waterLevel = bed + clearance;
   };
 
   consider(index);
@@ -236,11 +255,16 @@ function sampleBake(bake: HydrologyBake, dir: Vec3): HydrologySample {
   if (grid.renderLake[index]) {
     lakeMask = 1;
     lakeLevel = grid.lakeLevel[index] ?? 0;
+    // The spill is what fills the basin. A channel thickness would sit on
+    // the floor instead of up at that surface.
+    clearance = 0;
     if (lakeLevel > bake.seaLevel + 1) waterLevel = lakeLevel;
+    else waterLevel = Number.NaN;
   } else if (!(best < 0.42) || !(waterLevel > bake.seaLevel + 1)) {
     // The valley is wider than the water. Only the inner channel is wet;
     // the shoulders stay carved ground so a quad cannot stretch to the sea.
     waterLevel = Number.NaN;
+    clearance = 0;
   }
   if (best >= 1) {
     carve = 0;
@@ -260,6 +284,7 @@ function sampleBake(bake: HydrologyBake, dir: Vec3): HydrologySample {
     glacier: grid.glacier[index] ?? 0,
     delta,
     waterLevel,
+    clearance,
   };
 }
 

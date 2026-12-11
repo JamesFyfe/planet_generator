@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { cubeFacePoint } from "../cubeSphere";
 import { CHUNK_GRID_SIZE, buildChunk } from "../chunk";
 import { climateCellCount, climateCellDirection, climateCellIndex } from "../climate/grid";
+import type { Vec3 } from "../noise/domainWarp";
 import { angularDistance } from "../vec3";
 import { climateBake } from "../climate/bake";
+import { createPlanet } from "../planet";
 import { defaultPlanetParams } from "../params";
 import { getGlobalBake } from "../tectonics/bake";
 import { createHydrologyBake, hydrologyBake, sampleHydrology } from "./bake";
@@ -140,6 +143,72 @@ describe("synthetic drainage across a face edge", () => {
   });
 });
 
+describe("lake basins", () => {
+  const resolution = 16;
+
+  it("fills a flat valley and leaves a shallow dent dry", () => {
+    const center = climateCellDirection(climateCellIndex(2, 8, 8, resolution), resolution);
+    const valley = field(resolution, (dir) => {
+      if (dir.y < -0.35) return -100;
+      const ang = angularDistance(dir, center);
+      if (ang < 0.35) return 90;
+      if (ang < 0.75) return 90 + ((ang - 0.35) / 0.4) * 520;
+      return 700;
+    });
+    const grid = runHydro(valley, resolution);
+    expect(countRendered(grid)).toBeGreaterThan(8);
+    const floor = climateCellIndex(2, 8, 8, resolution);
+    expect(grid.renderLake[floor]).toBe(1);
+    expect(grid.lakeLevel[floor] ?? 0).toBeGreaterThan((valley[floor] ?? 0) + 40);
+
+    const dent = field(resolution, (dir) => (dir.y < -0.35 ? -100 : 400));
+    const dentCenter = climateCellIndex(2, 8, 8, resolution);
+    for (const index of disk(dentCenter, resolution, 2)) {
+      dent[index] = 385;
+    }
+    expect(countRendered(runHydro(dent, resolution))).toBe(0);
+  });
+
+  it("rejects a crater on a peak and a ledge on a mountainside", () => {
+    const peak = climateCellDirection(climateCellIndex(0, 8, 8, resolution), resolution);
+    const crater = field(resolution, (dir) => {
+      if (dir.y < -0.25) return -50;
+      const ang = angularDistance(dir, peak);
+      if (ang < 0.22) return 1100;
+      if (ang < 0.48) return 1650;
+      return 350 + Math.max(0, 800 * (1 - ang / 1.15));
+    });
+    expect(countRendered(runHydro(crater, resolution))).toBe(0);
+
+    const ledge = field(resolution, (dir, index) => {
+      if (dir.y < -0.3) return -40;
+      const cell = cellXY(index, resolution);
+      if (cell.face !== 0) return 180;
+      const bench = cell.x >= 8 && cell.x <= 10 && cell.y >= 7 && cell.y <= 9;
+      const floor = 250 + 8 * 720 - 220;
+      if (bench) return floor;
+      const ramp = 250 + cell.x * 720;
+      const lip = cell.x === 7 && cell.y >= 6 && cell.y <= 10;
+      if (lip) return Math.max(ramp, floor + 130);
+      return ramp;
+    });
+    expect(countRendered(runHydro(ledge, resolution))).toBe(0);
+  });
+
+  it("rejects a pit whose floor is itself a slope", () => {
+    const tilted = field(resolution, (dir, index) => {
+      if (dir.y < -0.3) return -40;
+      const cell = cellXY(index, resolution);
+      if (cell.face !== 0) return 900;
+      const inside = cell.x >= 6 && cell.x <= 9 && cell.y >= 6 && cell.y <= 9;
+      // 900 m of tilt across one cell, walls held above the high side.
+      if (inside) return 200 + cell.x * 900;
+      return 200 + 9 * 900 + 400;
+    });
+    expect(countRendered(runHydro(tilted, resolution))).toBe(0);
+  });
+});
+
 describe("planet hydrology", () => {
   const params = defaultPlanetParams();
 
@@ -219,6 +288,63 @@ describe("planet hydrology", () => {
     }
     expect(wiggled).toBeGreaterThan(0);
   });
+
+  it("keeps rivers on the rendered bed and lakes on gentle floors", () => {
+    const planet = createPlanet(params);
+    const grid = hydrologyBake(params).grid;
+    let rivers = 0;
+    for (let index = 0; index < grid.count; index++) {
+      const dir = climateCellDirection(index, grid.resolution);
+      const sample = planet.sample(dir);
+      if (!Number.isFinite(sample.waterLevel) || !(sample.waterLevel > sample.height + 0.2)) {
+        continue;
+      }
+      const gap = sample.waterLevel - sample.height;
+      if (sample.lakeMask > 0) {
+        // A shallow layer on the basin floor, not the tectonic spill and
+        // not a sheet up the mountainside.
+        expect(gap).toBeGreaterThan(1);
+        expect(gap).toBeLessThanOrEqual(4 + 1e-3);
+        expect(sample.height).toBeGreaterThan(params.seaLevel);
+        expect(sample.lakeLevel).toBeGreaterThan(params.seaLevel + 1);
+      } else {
+        // The skin is `min(4, max(depth, 1.5) * 0.2)` meters, not the
+        // kilometer gap between the tectonic thalweg and the detail noise.
+        expect(gap).toBeGreaterThanOrEqual(0.3 - 1e-4);
+        expect(gap).toBeLessThanOrEqual(4 + 1e-4);
+        const nudged = planet.sample({
+          x: dir.x + 0.0015,
+          y: dir.y - 0.0008,
+          z: dir.z + 0.0012,
+        });
+        if (
+          nudged.lakeMask === 0 &&
+          Number.isFinite(nudged.waterLevel) &&
+          nudged.waterLevel > nudged.height + 0.2
+        ) {
+          const nudgedGap = nudged.waterLevel - nudged.height;
+          expect(nudgedGap).toBeGreaterThanOrEqual(0.3 - 1e-4);
+          expect(nudgedGap).toBeLessThanOrEqual(4 + 1e-4);
+        }
+        rivers += 1;
+      }
+    }
+    expect(rivers).toBeGreaterThan(0);
+    let floors = 0;
+    for (let index = 0; index < grid.count; index++) {
+      if (!grid.renderLake[index]) continue;
+      const sample = planet.sample(gnomonicCellDirection(index, grid.resolution));
+      if (sample.lakeMask < 1 || !Number.isFinite(sample.waterLevel)) continue;
+      const gap = sample.waterLevel - sample.height;
+      expect(gap).toBeGreaterThan(1);
+      expect(gap).toBeLessThanOrEqual(4 + 1e-3);
+      expect(sample.height).toBeGreaterThan(params.seaLevel);
+      floors += 1;
+    }
+    expect(floors).toBeGreaterThan(0);
+    const again = planet.sample(climateCellDirection(0, grid.resolution));
+    expect(planet.sample(climateCellDirection(0, grid.resolution))).toEqual(again);
+  });
 });
 
 function sameNumber(left: number | undefined, right: number | undefined): boolean {
@@ -278,4 +404,91 @@ function trace(grid: HydroGrid, start: number): number {
 function macro(params: ReturnType<typeof defaultPlanetParams>, index: number): number {
   const bake = hydrologyBake(params);
   return bake.macroHeight[index] ?? 0;
+}
+
+/** Direction whose cube-face cell is `index`. Sampling uses this projection. */
+function gnomonicCellDirection(index: number, resolution: number): Vec3 {
+  const perFace = resolution * resolution;
+  const face = Math.floor(index / perFace);
+  const local = index - face * perFace;
+  const y = Math.floor(local / resolution);
+  const x = local % resolution;
+  const u = -1 + ((x + 0.5) * 2) / resolution;
+  const v = -1 + ((y + 0.5) * 2) / resolution;
+  const cube = cubeFacePoint(face, u, v);
+  const length = Math.hypot(cube.x, cube.y, cube.z) || 1;
+  return { x: cube.x / length, y: cube.y / length, z: cube.z / length };
+}
+
+function cellXY(index: number, resolution: number): { face: number; x: number; y: number } {
+  const perFace = resolution * resolution;
+  const face = Math.floor(index / perFace);
+  const local = index - face * perFace;
+  return { face, x: local % resolution, y: Math.floor(local / resolution) };
+}
+
+function field(resolution: number, shape: (dir: Vec3, index: number) => number): Float32Array {
+  const count = climateCellCount(resolution);
+  const height = new Float32Array(count);
+  for (let index = 0; index < count; index++) {
+    height[index] = shape(climateCellDirection(index, resolution), index);
+  }
+  return height;
+}
+
+function runHydro(height: Float32Array, resolution: number): HydroGrid {
+  const count = height.length;
+  const rainfall = new Float32Array(count);
+  const temperature = new Float32Array(count);
+  const moisture = new Float32Array(count);
+  rainfall.fill(0.4);
+  temperature.fill(12);
+  moisture.fill(0.5);
+  return simulateHydrology({
+    resolution,
+    height,
+    rainfall,
+    temperature,
+    moisture,
+    seaLevel: 0,
+    radius: 50_000,
+    riverDensity: 0,
+    rainfallScale: 1,
+    lakeSizeThreshold: 0,
+    carvingStrength: 0,
+    glacierExtent: 0,
+  });
+}
+
+function countRendered(grid: HydroGrid): number {
+  let count = 0;
+  for (let index = 0; index < grid.renderLake.length; index++) {
+    if (grid.renderLake[index]) count += 1;
+  }
+  return count;
+}
+
+function disk(center: number, resolution: number, radius: number): number[] {
+  const neighbors = hydroNeighbors(resolution);
+  const dist = new Int16Array(climateCellCount(resolution));
+  dist.fill(-1);
+  const queue = [center];
+  dist[center] = 0;
+  const cells = [center];
+  let head = 0;
+  while (head < queue.length) {
+    const index = queue[head] ?? 0;
+    head += 1;
+    const here = dist[index] ?? 0;
+    if (here >= radius) continue;
+    const base = index * HYDRO_NEIGHBOR_SLOTS;
+    for (let slot = 0; slot < HYDRO_NEIGHBOR_SLOTS; slot++) {
+      const next = neighbors[base + slot] ?? -1;
+      if (next < 0 || dist[next] >= 0) continue;
+      dist[next] = here + 1;
+      cells.push(next);
+      queue.push(next);
+    }
+  }
+  return cells;
 }

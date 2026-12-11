@@ -211,3 +211,23 @@ Screenshots, seed 1, default params, clouds off: `docs/screenshots/phase-10/seed
 **Known issues.** A steep slope looking along the ground fills the frame, so the mountain shots read as a close surface rather than a vista. The first frames after a fast descent can show unloaded children until the worker queue catches up. Chunk-edge lighting seams are unchanged. Mouse look was checked by the yaw test, not by a dragged recording.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-10 — Inland water sits on the rendered surface
+
+**Changed.** River and lake surfaces were the tectonic thalweg and spill. Detail noise and feature stamps are added after that bake, so the mesh was a flat sheet one to three kilometers above the ground, and the block edges were the coarse hydrology cells. A river is now a skin of 0.3–4 m on the rendered bed. A lake is drawn only where the ground is within 8 m of the spill, so a tectonic pit cannot leave a rectangle of water on the slope. Quads are kept or dropped by that depth, not by the absolute level, so a channel can run downhill. Mouths at or below sea level still belong to the ocean.
+
+**Unfinished.** Phase 9 presets and moons.
+
+**Known issues.** A lake outline is still the 64-cell mask, so a shore can step by about a cell where the basin wall is steeper than the grid. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-10 — Lakes stay in basins
+
+**Changed.** Rivers still drain the plate shelf. A pit is drawn only when the floor is at least 40 m below the outlet, flatter than about six degrees, large enough, and not a summit or a ledge (the land outside the rim is not mostly below the floor). Within that basin, only the lowest gentle cells of the layered terrain are wet, so a peak or a slope in the same pit stays dry. The water is a 4 m layer on that ground, above sea level. A water quad may change level or depth, but not both, so a river can still follow a slope.
+
+**Unfinished.** Phase 9 presets and moons.
+
+**Known issues.** The lake mask is still the 64-cell grid, so a shore can step by about a cell. A closed mountain valley still fills to its spill, which is a lake in the valley rather than a pond on the slope. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.

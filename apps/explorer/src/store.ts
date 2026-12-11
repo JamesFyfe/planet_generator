@@ -12,7 +12,7 @@ import {
 import { create } from "zustand";
 
 /** Sim-seconds per real second. Not a planet parameter: time must not enter the engine. */
-export const DEFAULT_TIME_SCALE = 60;
+export const DEFAULT_TIME_SCALE = 10;
 export const MAX_TIME_SCALE = 20_000;
 
 interface PlanetState {

@@ -192,4 +192,44 @@ describe("inland water", () => {
     expect(radii.has(radius + 40)).toBe(true);
     expect(radii.has(radius)).toBe(false);
   });
+
+  it("keeps a channel that follows the bed down a slope", () => {
+    const grid = 2;
+    const radius = 20_000;
+    const origin = { x: radius, y: 0, z: 0 };
+    const positions = new Float32Array(grid * grid * 3);
+    const seaRelativeHeight = new Float32Array([0, 0, 80, 80]);
+    const waterLevel = new Float32Array([2, 2, 82, 82]);
+    const built = buildInlandWaterGeometry({
+      positions,
+      seaRelativeHeight,
+      waterLevel,
+      origin,
+      gridSize: grid,
+      planetRadius: radius,
+      seaLevel: 0,
+    });
+    expect(built).not.toBeNull();
+    expect(built?.indices.length).toBe(6);
+  });
+
+  it("does not bridge a deep lake and a shallow channel", () => {
+    const grid = 2;
+    const radius = 20_000;
+    const origin = { x: radius, y: 0, z: 0 };
+    const positions = new Float32Array(grid * grid * 3);
+    const seaRelativeHeight = new Float32Array([10, 10, 10, 10]);
+    const waterLevel = new Float32Array([60, 60, 12, 12]);
+    expect(
+      buildInlandWaterGeometry({
+        positions,
+        seaRelativeHeight,
+        waterLevel,
+        origin,
+        gridSize: grid,
+        planetRadius: radius,
+        seaLevel: 0,
+      }),
+    ).toBeNull();
+  });
 });

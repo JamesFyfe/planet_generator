@@ -158,10 +158,10 @@ export function buildWaterGeometry(input: WaterBuildInput): WaterGeometryData | 
 
 /**
  * Rivers and lakes in the chunk's local frame.
- * The surface is the baked water level, not the sea sphere: a lake is flat
- * at its fill height, and a river follows the thalweg. The ocean mesh still
- * owns everything at or below sea level, so a delta hands off to that shader
- * instead of drawing a second skin.
+ * The surface is the rendered water level: a river is a thin skin on the
+ * bed, and a lake keeps its basin depth so the spill stays put while the
+ * floor drops. The ocean mesh still owns everything at or below sea level,
+ * so a delta hands off to that shader instead of drawing a second skin.
  */
 export function buildInlandWaterGeometry(input: InlandWaterInput): WaterGeometryData | null {
   const { gridSize, origin, planetRadius, seaLevel } = input;
@@ -231,14 +231,19 @@ export function buildInlandWaterGeometry(input: InlandWaterInput): WaterGeometry
       // A dry corner lifted onto a neighbor's water level becomes a sheet
       // the size of the whole chunk cell, which reads as a ribbon in the air.
       if (!submerged(a) || !submerged(b) || !submerged(c) || !submerged(d)) continue;
-      const levels = [levelOf(a), levelOf(b), levelOf(c), levelOf(d)].filter(
-        (level): level is number => level !== null,
-      );
-      if (levels.length < 4) continue;
-      const low = Math.min(...levels);
-      const high = Math.max(...levels);
-      // Two channels, or a river dropping off a coarse cell, must not be bridged.
-      if (high - low > 12) continue;
+      const excess = (index: number): number => {
+        const level = levelOf(index);
+        return level === null ? 0 : level - terrainOf(index);
+      };
+      const depths = [excess(a), excess(b), excess(c), excess(d)];
+      const levels = [levelOf(a) ?? 0, levelOf(b) ?? 0, levelOf(c) ?? 0, levelOf(d) ?? 0];
+      const depthSpan = Math.max(...depths) - Math.min(...depths);
+      const levelSpan = Math.max(...levels) - Math.min(...levels);
+      // A river's skin stays a few meters deep while the surface follows the
+      // bed, so the level changes and the depth does not. A lake is one
+      // level over an uneven floor, so the depth changes and the level does
+      // not. A quad that jumps in both is a wall between a lake and a channel.
+      if (depthSpan > 12 && levelSpan > 1) continue;
       indices.push(
         useVertex(a),
         useVertex(b),

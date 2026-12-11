@@ -200,8 +200,32 @@ export function sampleDirection(
     lakeLevel: hydro.lakeLevel,
     glacier,
     delta: hydro.delta,
-    waterLevel: hydro.waterLevel,
+    waterLevel: renderedWaterLevel(hydro, featured.height, params.seaLevel),
   };
+}
+
+/**
+ * Standing water on a cell the hydrology pass already accepted as a basin
+ * floor. The layer is shallow and follows that ground. Peaks and slopes are
+ * not in the mask, so they stay dry. The tectonic spill is not the drawn
+ * surface: detail noise would leave it floating or draped on a mountainside.
+ */
+const LAKE_SKIN_M = 4;
+
+function renderedWaterLevel(
+  hydro: HydrologySample,
+  renderedHeight: number,
+  seaLevel: number,
+): number {
+  if (hydro.lakeMask > 0 && hydro.lakeLevel > seaLevel + 1 && renderedHeight > seaLevel) {
+    const surface = renderedHeight + LAKE_SKIN_M;
+    if (surface > seaLevel + 1) return surface;
+    return Number.NaN;
+  }
+  if (!(hydro.clearance > 0) || !(hydro.waterLevel > seaLevel + 1)) return Number.NaN;
+  const surface = renderedHeight + hydro.clearance;
+  if (surface > seaLevel + 1) return surface;
+  return Number.NaN;
 }
 
 function displaced(
