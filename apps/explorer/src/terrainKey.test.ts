@@ -10,6 +10,9 @@ describe("terrain cache key", () => {
       rayleighB: 4,
       cloudCoverage: 0.1,
       rotationPeriod: 8,
+      scatterRadius: 200,
+      surfaceDetail: 0.1,
+      windSway: 0,
     });
     expect(visual).toBe(base);
     expect(terrainCacheKey("terrain", { ...defaultPlanetParams(), atmosphereDensity: 0 })).not.toBe(

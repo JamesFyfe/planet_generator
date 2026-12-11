@@ -8,6 +8,7 @@ import {
   type DebugChannelId,
   type PlanetParamKey,
   type PlanetParams,
+  type ScatterQuality,
 } from "@planet/engine";
 import { create } from "zustand";
 
@@ -18,11 +19,13 @@ export const MAX_TIME_SCALE = 20_000;
 interface PlanetState {
   params: PlanetParams;
   debugChannel: DebugChannelId;
+  scatterQuality: ScatterQuality;
   timeScale: number;
   /** Bumped when params change from outside the slider panel, so leva rebuilds. */
   panelEpoch: number;
   setParam: (key: PlanetParamKey, value: number) => void;
   setDebugChannel: (channel: DebugChannelId) => void;
+  setScatterQuality: (quality: ScatterQuality) => void;
   setTimeScale: (value: number) => void;
   replaceParams: (params: PlanetParams) => void;
   applyPreset: (id: string) => void;
@@ -50,6 +53,7 @@ function clampedParams(incoming: PlanetParams): PlanetParams {
 export const usePlanetStore = create<PlanetState>((set) => ({
   params: initialParams(),
   debugChannel: "terrain",
+  scatterQuality: "medium",
   timeScale: DEFAULT_TIME_SCALE,
   panelEpoch: 0,
   setParam: (key, value) => {
@@ -63,6 +67,12 @@ export const usePlanetStore = create<PlanetState>((set) => ({
     set((state) => {
       if (state.debugChannel === channel) return state;
       return { debugChannel: channel };
+    });
+  },
+  setScatterQuality: (quality) => {
+    set((state) => {
+      if (state.scatterQuality === quality) return state;
+      return { scatterQuality: quality };
     });
   },
   setTimeScale: (value) => {

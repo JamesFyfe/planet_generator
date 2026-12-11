@@ -231,3 +231,17 @@ Screenshots, seed 1, default params, clouds off: `docs/screenshots/phase-10/seed
 **Known issues.** The lake mask is still the 64-cell grid, so a shore can step by about a cell. A closed mountain valley still fills to its spill, which is a lake in the valley rather than a pond on the slope. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-10 — Phase 11 surface scatter and close detail
+
+**Changed.** `PlanetParams` is version 12. A Scatter group adds vegetation density, scatter radius, rock density, detail strength (`surfaceDetail`), and wind sway. The panel is generated from the registry. Quality (low / medium / high) is an explorer preset, not a planet parameter: it scales radius, instance rank, LOD distance, and detail strength. Low drops grass.
+
+`scatterFromChunk` places trees, shrubs, grass, and rocks from a seeded hash of the chunk. The same chunk and seed always return the same buffers. Water, lakes, glaciers, and slopes past the kind limit place nothing. Rivers keep grass and drop trees and rocks. Biome, moisture, and altitude pick the family, so forest, grassland, desert scrub, and tundra do not share a silhouette. The worker attaches the typed arrays to the chunk payload and transfers them. Coarse chunks (grid step above 28 m) stay empty. The renderer instances two mesh variants, a simpler mesh, and a billboard, with overlapping distance fades and a short scale-in, and the shader bends the crown with the wind. Close terrain adds a triplanar detail normal and albedo tint that fades by about 155 m. The airless moon and lava presets turn vegetation off.
+
+Screenshots, seed 1, quality high, clouds off: `docs/screenshots/phase-11/seed-1-forest.png`, `seed-1-grassland.png`, `seed-1-desert.png`, `seed-1-tundra.png`. `pnpm perf` records the orbit flight and a scripted forest walk, including draw calls.
+
+**Unfinished.** Weather, aurora, and the phase 9 presets and moons. The globe view and exports from the phase 10 plan are still out of this task.
+
+**Known issues.** Raising vegetation density rebuilds chunks, because the instance buffers travel with the mesh. Scatter radius, detail strength, and wind sway do not. A newly loaded chunk scales its instances up from zero over about half a second, so a teleport can show a brief empty patch. The orbit flight stays on the 16.7 ms vsync. A scripted walk through temperate forest at medium quality averaged about 29 ms (worst about 50 ms) with roughly 5,000 instances and about 100 draw calls. On seed 1 the flattest temperate forest is a slope above the coast, so the close shot shows grass on that slope more than a stand of trunks. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.

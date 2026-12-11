@@ -14,6 +14,9 @@ const VISUAL_ONLY = new Set<string>([
   "cloudDensity",
   "cloudCoverage",
   "rotationPeriod",
+  "scatterRadius",
+  "surfaceDetail",
+  "windSway",
 ]);
 
 /** Chunk meshes depend on the height field and the debug channel. */

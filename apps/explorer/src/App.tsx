@@ -2,6 +2,7 @@ import { Canvas } from "@react-three/fiber";
 import { Leva } from "leva";
 import { useRef } from "react";
 import { DebugViewSelect } from "./DebugViewSelect";
+import { QualitySelect } from "./QualitySelect";
 import { ParamsPanel } from "./ParamsPanel";
 import { PlanetScene } from "./PlanetScene";
 import { SettingsBar } from "./SettingsBar";
@@ -36,7 +37,10 @@ export function App() {
       <Leva theme={panelTheme} titleBar={{ title: "Planet" }} />
       <ParamsPanel />
       <TimeControl />
-      <DebugViewSelect />
+      <div className="view-toolbar">
+        <DebugViewSelect />
+        <QualitySelect />
+      </div>
       <div className="chunk-stats">
         <pre ref={statsRef} data-testid="chunk-stats" />
         <p>Drag to look. Scroll to descend. F flies, G lands, F takes off.</p>

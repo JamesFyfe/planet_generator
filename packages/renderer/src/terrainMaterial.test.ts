@@ -48,7 +48,12 @@ describe("terrain material", () => {
     expect(shader.uniforms.uTriplanarMap).toBe(terrain.uniforms.uTriplanarMap);
     expect(shader.uniforms.uCameraWorld).toBe(terrain.uniforms.uCameraWorld);
     terrain.material.dispose();
+    expect(shader.fragmentShader).toContain("uSurfaceDetail");
+    expect(shader.fragmentShader).toContain("detailFade");
+    expect(shader.fragmentShader).toContain("uDetailMap");
+    expect(shader.vertexShader).toContain("vEyePos = eye;");
     terrain.texture.dispose();
+    terrain.detailTexture.dispose();
     terrain.biomeTexture.dispose();
     terrain.materialTexture.dispose();
   });

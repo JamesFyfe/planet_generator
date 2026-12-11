@@ -7,11 +7,17 @@ import {
   materialPaletteRgba,
   queryGround,
   landBody,
+  scatterQualityProfile,
   selectChunkPlan,
   terrainRelief,
 } from "@planet/engine";
 import type { Planet, Vec3 } from "@planet/engine";
-import { createChunkMeshManager, createPlanetVisuals, sunDirection } from "@planet/renderer";
+import {
+  createChunkMeshManager,
+  createPlanetVisuals,
+  createScatterLayer,
+  sunDirection,
+} from "@planet/renderer";
 import type { ChunkMeshManager, PlanetVisuals } from "@planet/renderer";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -52,6 +58,7 @@ export function PlanetScene({
 }) {
   const params = usePlanetStore((state) => state.params);
   const debugChannel = usePlanetStore((state) => state.debugChannel);
+  const scatterQuality = usePlanetStore((state) => state.scatterQuality);
   const timeScale = usePlanetStore((state) => state.timeScale);
   const [displayParams, setDisplayParams] = useState(params);
   const camera = useThree((state) => state.camera);
@@ -64,12 +71,17 @@ export function PlanetScene({
   const pointerRef = useRef({ x: 0, y: 0 });
   const edgeRef = useRef({ fly: false, land: false, jump: false });
   const timeRef = useRef(0);
+  const windTimeRef = useRef(0);
+  const scriptedRef = useRef({ forward: 0, sprint: false });
   const timeScaleRef = useRef(timeScale);
   timeScaleRef.current = timeScale;
+  const qualityRef = useRef(scatterQuality);
+  qualityRef.current = scatterQuality;
   const planetRef = useRef<Planet | null>(null);
   const channelRef = useRef(debugChannel);
   const managerRef = useRef<ChunkMeshManager | null>(null);
   const visualsRef = useRef<PlanetVisuals | null>(null);
+  const scatterRef = useRef<ReturnType<typeof createScatterLayer> | null>(null);
 
   useEffect(() => {
     if (displayParams === params) return;
@@ -107,19 +119,24 @@ export function PlanetScene({
   useEffect(() => {
     const visuals = createPlanetVisuals(root);
     visualsRef.current = visuals;
+    const scatter = createScatterLayer(root);
+    scatterRef.current = scatter;
     const manager = createChunkMeshManager(root, source, {
       attachments: [visuals.waterAttachment],
       biomePalette: biomePaletteRgba(),
       materialPalette: materialPaletteRgba(),
       biomeCount: BIOME_COUNT,
       materialCount: MATERIAL_COUNT,
+      onResident: scatter,
     });
     managerRef.current = manager;
     return () => {
       manager.dispose();
+      scatter.dispose();
       visuals.dispose();
       if (managerRef.current === manager) managerRef.current = null;
       if (visualsRef.current === visuals) visualsRef.current = null;
+      if (scatterRef.current === scatter) scatterRef.current = null;
     };
   }, [root, source]);
 
@@ -501,9 +518,17 @@ export function PlanetScene({
       },
       lightHere: () => {
         const planet = planetRef.current;
-        const frame = frameRef.current;
-        if (!planet || !frame) return;
-        const up = frame.up;
+        if (!planet) return;
+        const mode = explore.current.mode;
+        const source =
+          mode === "walk"
+            ? explore.current.body.position
+            : mode === "fly"
+              ? explore.current.fly.position
+              : frameRef.current?.up;
+        if (!source) return;
+        const len = Math.hypot(source.x, source.y, source.z) || 1;
+        const up = { x: source.x / len, y: source.y / len, z: source.z / len };
         const period = planet.params.rotationPeriod * 3600;
         let bestTime = 0;
         let best = -2;
@@ -517,6 +542,144 @@ export function PlanetScene({
           }
         }
         timeRef.current = bestTime;
+      },
+      landOnBiome: (biomeId: number) => {
+        const planet = planetRef.current;
+        if (!planet) return false;
+        let best: { direction: Vec3; slope: number } | null = null;
+        let fallback: { direction: Vec3; slope: number } | null = null;
+        const rows = 28;
+        const cols = 56;
+        const sea = planet.params.seaLevel;
+        for (let row = 2; row < rows - 1; row += 1) {
+          const phi = (row / rows) * Math.PI;
+          for (let col = 0; col < cols; col += 1) {
+            const theta = (col / cols) * Math.PI * 2;
+            const hit = queryGround(planet, spherical(1, theta, phi));
+            if (hit.biomeId !== biomeId || hit.waterDepth > 0.3 || hit.slope > 0.42) continue;
+            const altitude = hit.terrainHeight - sea;
+            if (!fallback || hit.slope < fallback.slope) {
+              fallback = { direction: hit.direction, slope: hit.slope };
+            }
+            if (altitude < 40 || altitude > 1_400) continue;
+            if (!best || hit.slope < best.slope)
+              best = { direction: hit.direction, slope: hit.slope };
+          }
+        }
+        best = best ?? fallback;
+        if (!best) return false;
+        const ground = queryGround(planet, best.direction);
+        const distance = ground.terrainRadius + 4;
+        explore.current.body = landBody(
+          {
+            x: best.direction.x * distance,
+            y: best.direction.y * distance,
+            z: best.direction.z * distance,
+          },
+          { x: -best.direction.z, y: 0, z: best.direction.x },
+          ground,
+        );
+        explore.current.mode = "walk";
+        return true;
+      },
+      pitchLook: (radians: number) => {
+        const pose = explore.current.mode === "walk" ? explore.current.body : null;
+        if (!pose) return;
+        const len = Math.hypot(pose.position.x, pose.position.y, pose.position.z) || 1;
+        const up = { x: pose.position.x / len, y: pose.position.y / len, z: pose.position.z / len };
+        const cos = Math.cos(radians);
+        const sin = Math.sin(radians);
+        const look = {
+          x: pose.look.x * cos - up.x * sin,
+          y: pose.look.y * cos - up.y * sin,
+          z: pose.look.z * cos - up.z * sin,
+        };
+        const lookLen = Math.hypot(look.x, look.y, look.z) || 1;
+        pose.look = { x: look.x / lookLen, y: look.y / lookLen, z: look.z / lookLen };
+      },
+      aimInland: () => {
+        const planet = planetRef.current;
+        const pose = explore.current.mode === "walk" ? explore.current.body : null;
+        if (!planet || !pose) return false;
+        const len = Math.hypot(pose.position.x, pose.position.y, pose.position.z) || 1;
+        const up = {
+          x: pose.position.x / len,
+          y: pose.position.y / len,
+          z: pose.position.z / len,
+        };
+        const here = queryGround(planet, up);
+        let hx = -up.z;
+        let hy = 0;
+        let hz = up.x;
+        if (Math.hypot(hx, hy, hz) < 0.2) {
+          hx = 0;
+          hy = -up.z;
+          hz = up.y;
+        }
+        const radial = hx * up.x + hy * up.y + hz * up.z;
+        const sx = hx - up.x * radial;
+        const sy = hy - up.y * radial;
+        const sz = hz - up.z * radial;
+        const sl = Math.hypot(sx, sy, sz) || 1;
+        const tangent = { x: sx / sl, y: sy / sl, z: sz / sl };
+        const bitangent = {
+          x: up.y * tangent.z - up.z * tangent.y,
+          y: up.z * tangent.x - up.x * tangent.z,
+          z: up.x * tangent.y - up.y * tangent.x,
+        };
+        const radius = planet.params.radius;
+        const scoreHeading = (yaw: number) => {
+          const c = Math.cos(yaw);
+          const s = Math.sin(yaw);
+          const heading = {
+            x: tangent.x * c + bitangent.x * s,
+            y: tangent.y * c + bitangent.y * s,
+            z: tangent.z * c + bitangent.z * s,
+          };
+          let score = 0;
+          for (const meters of [12, 28, 55]) {
+            const hit = queryGround(planet, {
+              x: up.x * radius + heading.x * meters,
+              y: up.y * radius + heading.y * meters,
+              z: up.z * radius + heading.z * meters,
+            });
+            if (hit.biomeId === here.biomeId) score += 3;
+            if (hit.waterDepth < 0.25) score += 2;
+            if (hit.slope < 0.55) score += 1;
+            if (hit.terrainHeight - planet.params.seaLevel > 30) score += 2;
+          }
+          return { heading, score };
+        };
+        let best = scoreHeading(0);
+        for (let step = 1; step < 24; step += 1) {
+          const next = scoreHeading((step / 24) * Math.PI * 2);
+          if (next.score > best.score) best = next;
+        }
+        const stand = {
+          x: up.x * radius - best.heading.x * 16,
+          y: up.y * radius - best.heading.y * 16,
+          z: up.z * radius - best.heading.z * 16,
+        };
+        const backHit = queryGround(planet, stand);
+        const useStand = backHit.biomeId === here.biomeId && backHit.waterDepth < 0.35;
+        const ground = useStand ? backHit : here;
+        const distance = ground.terrainRadius + 4;
+        const dir = ground.direction;
+        explore.current.body = landBody(
+          { x: dir.x * distance, y: dir.y * distance, z: dir.z * distance },
+          best.heading,
+          ground,
+        );
+        return true;
+      },
+      setInput: (forward: number, sprint: boolean) => {
+        scriptedRef.current = {
+          forward: Math.max(-1, Math.min(1, forward)),
+          sprint,
+        };
+      },
+      clearInput: () => {
+        scriptedRef.current = { forward: 0, sprint: false };
       },
     };
     const host = window as Window & {
@@ -536,20 +699,26 @@ export function PlanetScene({
 
   useFrame((_, delta) => {
     if (!(camera instanceof PerspectiveCamera)) return;
-    timeRef.current += Math.min(delta, 0.05) * timeScaleRef.current;
+    const step = Math.min(delta, 0.05);
+    timeRef.current += step * timeScaleRef.current;
+    windTimeRef.current += step;
     const active = planetRef.current;
     if (!active) return;
     const radius = active.params.radius;
     const keys = keysRef.current;
     const flying = explore.current.mode === "fly";
+    const scripted = scriptedRef.current;
     const input: ControlInput = {
-      forward: (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0),
+      forward: Math.max(
+        -1,
+        Math.min(1, (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0) + scripted.forward),
+      ),
       strafe: (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0),
       vertical: flying
         ? (keys.has("Space") ? 1 : 0) - (keys.has("KeyC") || keys.has("ControlLeft") ? 1 : 0)
         : 0,
       jump: edgeRef.current.jump,
-      sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
+      sprint: keys.has("ShiftLeft") || keys.has("ShiftRight") || scripted.sprint,
       lookYaw: -pointerRef.current.x * LOOK_SPEED,
       lookPitch: -pointerRef.current.y * LOOK_SPEED,
       dt: Math.min(delta, 0.05),
@@ -616,6 +785,7 @@ export function PlanetScene({
       cameraWorld,
       camera,
     });
+    const profile = scatterQualityProfile(qualityRef.current);
     const stats = manager.sync({
       selection: plan.chunks,
       cameraWorld,
@@ -625,17 +795,40 @@ export function PlanetScene({
       relief,
       sunDirection: sun,
       atmosphereDensity: active.params.atmosphereDensity,
+      surfaceDetail: active.params.surfaceDetail * profile.detailScale,
     });
+    const scatterStats = scatterRef.current?.update({
+      cameraWorld,
+      drawRadius: active.params.scatterRadius * profile.radiusScale,
+      budgetScale: profile.budgetScale,
+      lodScale: profile.lodScale,
+      grass: profile.grass,
+      wind: active.params.windSway,
+      time: windTimeRef.current,
+      show: channelRef.current === "terrain",
+    }) ?? { instances: 0, draws: 0 };
     if (statsRef.current) statsRef.current.textContent = formatChunkStats(stats);
     const finished = performance.now();
     const perfHost = window as Window & {
-      __planetPerf?: { selectMs: number; retainMs: number; syncMs: number };
+      __planetPerf?: {
+        selectMs: number;
+        retainMs: number;
+        syncMs: number;
+        drawCalls: number;
+        triangles: number;
+        scatterInstances: number;
+        scatterDraws: number;
+      };
     };
     const previous = perfHost.__planetPerf;
     perfHost.__planetPerf = {
       selectMs: Math.max(previous?.selectMs ?? 0, retainStarted - selectStarted),
       retainMs: Math.max(previous?.retainMs ?? 0, syncStarted - retainStarted),
       syncMs: Math.max(previous?.syncMs ?? 0, finished - syncStarted),
+      drawCalls: gl.info.render.calls,
+      triangles: gl.info.render.triangles,
+      scatterInstances: scatterStats.instances,
+      scatterDraws: scatterStats.draws,
     };
   });
 

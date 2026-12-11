@@ -136,6 +136,7 @@ try {
     const start = camera.getView().distance;
     /** @type {number[]} */
     const frames = [];
+    const draws = [];
     await new Promise((resolve) => {
       const t0 = performance.now();
       let last = t0;
@@ -143,6 +144,7 @@ try {
         const u = Math.min(1, (now - t0) / durationMs);
         camera.setView({ distance: start * (1 / start) ** u });
         frames.push(now - last);
+        draws.push(window.__planetPerf?.drawCalls ?? 0);
         last = now;
         if (u < 1) requestAnimationFrame(step);
         else resolve(undefined);
@@ -150,8 +152,12 @@ try {
       requestAnimationFrame(step);
     });
     const samples = frames.slice(1);
+    const drawSamples = draws.slice(1);
     const worstFrameMs = Math.max(...samples);
     const averageFrameMs = samples.reduce((sum, frame) => sum + frame, 0) / samples.length;
+    const averageDrawCalls =
+      drawSamples.reduce((sum, count) => sum + count, 0) / Math.max(1, drawSamples.length);
+    const maxDrawCalls = drawSamples.length === 0 ? 0 : Math.max(...drawSamples);
     const endDistance = await new Promise((resolve) => {
       requestAnimationFrame(() => resolve(camera.getView().distance));
     });
@@ -161,12 +167,62 @@ try {
       frames: samples.length,
       startDistance: start,
       endDistance,
+      averageDrawCalls,
+      maxDrawCalls,
     };
   }, flightMs);
+  page.setDefaultTimeout(180_000);
   await client.send("Tracing.end");
   await new Promise((resolve) => client.once("Tracing.tracingComplete", resolve));
   const tasksReport = rendererTasks(tasks.threadName, tasks.longest);
   const budgets = await page.evaluate(() => window.__planetPerf ?? null);
+  await page.selectOption("[data-testid='scatter-quality']", "medium");
+  const landed = await page.evaluate(() => {
+    const explore = window.__planetExplore;
+    if (!explore?.landOnBiome) return false;
+    return explore.landOnBiome(4) || explore.landOnBiome(3) || explore.landOnBiome(8);
+  });
+  if (!landed) throw new Error("No forest biome to walk");
+  await page.evaluate(() => {
+    window.__planetExplore.lightHere();
+    window.__planetExplore.aimHorizon();
+  });
+  await page.waitForFunction(() => (window.__planetPerf?.scatterInstances ?? 0) > 8, {
+    timeout: 45_000,
+  });
+  await page.waitForTimeout(700);
+  const forestWalk = await page.evaluate(async (durationMs) => {
+    window.__planetExplore.setInput(1, false);
+    /** @type {number[]} */
+    const frames = [];
+    /** @type {number[]} */
+    const draws = [];
+    await new Promise((resolve) => {
+      const t0 = performance.now();
+      let last = t0;
+      const step = (now) => {
+        frames.push(now - last);
+        draws.push(window.__planetPerf?.drawCalls ?? 0);
+        last = now;
+        if (now - t0 < durationMs) requestAnimationFrame(step);
+        else resolve(undefined);
+      };
+      requestAnimationFrame(step);
+    });
+    window.__planetExplore.clearInput();
+    const samples = frames.slice(1);
+    const drawSamples = draws.slice(1);
+    return {
+      averageFrameMs: samples.reduce((sum, frame) => sum + frame, 0) / samples.length,
+      worstFrameMs: Math.max(...samples),
+      frames: samples.length,
+      averageDrawCalls:
+        drawSamples.reduce((sum, count) => sum + count, 0) / Math.max(1, drawSamples.length),
+      maxDrawCalls: Math.max(...drawSamples),
+      scatterInstances: window.__planetPerf?.scatterInstances ?? 0,
+      scatterDraws: window.__planetPerf?.scatterDraws ?? 0,
+    };
+  }, 6_000);
 
   if (process.env.PERF_SCREENSHOTS === "1") {
     await page.screenshot({ path: `${screenshotDir}/seed-1-worker-ground.png` });
@@ -178,6 +234,7 @@ try {
     workers,
     errors,
     mainThread: budgets,
+    forestWalk,
   };
   console.log(JSON.stringify(report, null, 2));
   if (workers.length === 0 || workers.some((worker) => worker.status >= 400)) {
