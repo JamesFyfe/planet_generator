@@ -6,6 +6,7 @@ export const RENDERER_PACKAGE = "@planet/renderer";
 
 export { createPlanetMesh, disposePlanetMesh } from "./planetMesh";
 export { createChunkMeshManager } from "./chunkMeshes";
+export { createScatterLayer } from "./scatter/layer";
 export { createPlanetVisuals } from "./visuals";
 export {
   cameraInsideAtmosphere,

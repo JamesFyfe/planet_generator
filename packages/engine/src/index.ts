@@ -72,6 +72,35 @@ export { SALT_LAYER_ORDER, saltLayer } from "./features/salt";
 export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
 export { queryGround, queryGroundHeight, waterSurface } from "./ground";
 export {
+  SCATTER_CHUNK_BUDGET,
+  SCATTER_FAMILY_BROADLEAF,
+  SCATTER_FAMILY_CONIFER,
+  SCATTER_FAMILY_COUNT,
+  SCATTER_FAMILY_GRASS,
+  SCATTER_FAMILY_ROCK,
+  SCATTER_FAMILY_SAVANNA,
+  SCATTER_FAMILY_SCRUB,
+  SCATTER_FAMILY_SHRUB,
+  SCATTER_FAMILY_TUNDRA,
+  SCATTER_KIND_BUDGET,
+  SCATTER_KIND_COUNT,
+  SCATTER_KIND_GRASS,
+  SCATTER_KIND_ROCK,
+  SCATTER_KIND_SHRUB,
+  SCATTER_KIND_TREE,
+  SCATTER_MAX_GRID_STEP,
+  SCATTER_MAX_SLOPE,
+  SCATTER_QUALITIES,
+  SCATTER_VARIANT_COUNT,
+  chunkAcceptsScatter,
+  emptyScatter,
+  isScatterQuality,
+  keepScatterInstance,
+  scatterFromBuiltChunk,
+  scatterFromChunk,
+  scatterQualityProfile,
+} from "./scatter/scatter";
+export {
   EYE_HEIGHT,
   FLY_CLEARANCE,
   GRAVITY,
@@ -99,6 +128,12 @@ export type { PlanetSample } from "./sample";
 export type { Planet } from "./planet";
 export type { GroundHit } from "./ground";
 export type { BodyInput, BodyState, FlyInput, FlyPose } from "./locomotion";
+export type {
+  ScatterBuffers,
+  ScatterField,
+  ScatterQuality,
+  ScatterQualityProfile,
+} from "./scatter/scatter";
 export type { PlanetMeshData } from "./cubeSphere";
 export type { ChunkData, ChunkRequest } from "./chunk";
 export type { BakeSample, GlobalBake, GlobalBakePayload } from "./tectonics/bake";

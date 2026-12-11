@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`11`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. Version 11 adds hydrology. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`12`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. Version 11 adds hydrology. Version 12 adds surface scatter. Vegetation density, rock density, and the scatter radius change which instances exist. Detail strength and wind sway are shader uniforms. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -111,6 +111,16 @@ River density 0 removes the network. It is the accumulation threshold: density 1
 | lakeSizeThreshold | Hydrology | 0 – 400_000_000 m², step 1e6 | 12_000_000 |
 | carvingStrength   | Hydrology | 0 – 2_000 m, step 10         | 220        |
 | glacierExtent     | Hydrology | 0 – 2, step 0.05             | 1          |
+
+Vegetation density and rock density scale how many instances a fine chunk places. Density 0 places none of that kind. Scatter radius is meters around the camera; the renderer fades instances out before that edge. Detail strength is the close-range normal and albedo, not the height-field `detailStrength`. Wind sway is the shader bend. A quality preset (low, medium, high) is an explorer setting, not a planet parameter: it scales the radius, the fraction of instances drawn, the LOD distances, and the detail strength. Low omits grass.
+
+| key               | group   | range            | default |
+| ----------------- | ------- | ---------------- | ------- |
+| vegetationDensity | Scatter | 0 – 2, step 0.01 | 1       |
+| scatterRadius     | Scatter | 80 – 4_000 m     | 560     |
+| rockDensity       | Scatter | 0 – 2, step 0.01 | 0.7     |
+| surfaceDetail     | Scatter | 0 – 1, step 0.01 | 0.75    |
+| windSway          | Scatter | 0 – 2, step 0.01 | 0.85    |
 
 ## Noise
 
@@ -286,6 +296,16 @@ Orbit is the drag-and-scroll camera. Its closest approach is the terrain or the 
 The three.js camera stays at the scene origin. Chunk meshes use `floatingOriginOffset`, the float64 subtraction of the camera from the chunk origin. Grain and salt cracks add `wrapCamera` of that same camera: the 90 m grain and the 13 m salt grid would otherwise step by the float32 ulp of a planet-scale position. Daylight still uses the full camera, because only the direction matters there.
 
 The HUD shows mode (`orbit`, `fly`, `walk`, `wade`, `swim`), altitude above the blocking surface, speed, the biome id, and local solar time. Time stays outside the engine. There is no name or label system.
+
+## Surface scatter
+
+Instances are a pure function of the chunk and the scatter parameters. `scatterFromChunk` hashes `(seed, face, lod, x, y, cell, kind)`. It does not read the camera. A chunk whose grid step is coarser than 28 m returns an empty list: that is an orbit patch. The worker fills the buffers while it builds the chunk and transfers them with the mesh. The renderer keeps those buffers and submits instances only inside `scatterRadius` (scaled by the quality preset). Cards fade to nothing before that edge, and a newly loaded chunk scales in over about half a second, so walking onto the next tile does not pop.
+
+Each candidate is rejected when any corner is under sea level, in a lake, on a glacier, or under inland water, and when the slope is past that kind's limit. Rivers suppress trees and rocks and leave grass on the bank. Biome, moisture, and altitude pick the mix: temperate forest is broadleaf, boreal is conifer, savanna is a flat crown, desert is scrub and rock, tundra is a low cushion and rock, grassland is grass. Two mesh variants per family, then a simpler mesh, then a camera-facing card. The bands overlap. Wind bends the crown in the shader from `windSway` and a render clock, not from `timeSeconds`.
+
+Close to the camera the terrain shader adds a triplanar detail height. Frequency follows the biome and the material (sand, salt, ice, rock, grass). It fades out by about 155 m so an orbit view does not alias. `surfaceDetail` is that fade's strength.
+
+The per-chunk cap is 254 instances (42 trees, 36 shrubs, 140 grass, 36 rocks). Quality keeps a rank prefix of that list. Scatter radius, detail strength, and wind sway are omitted from the terrain cache key. Vegetation density and rock density stay in it, because they change the transferred buffers.
 
 ## Not a contract yet
 
