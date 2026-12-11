@@ -232,6 +232,20 @@ Screenshots, seed 1, default params, clouds off: `docs/screenshots/phase-10/seed
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
 
+## 2026-12-10 — Phase 11 surface scatter and close detail
+
+**Changed.** `PlanetParams` is version 12. A Scatter group adds vegetation density, scatter radius, rock density, detail strength (`surfaceDetail`), and wind sway. The panel is generated from the registry. Quality (low / medium / high) is an explorer preset, not a planet parameter: it scales radius, instance rank, LOD distance, and detail strength. Low drops grass.
+
+`scatterFromChunk` places trees, shrubs, grass, and rocks from a seeded hash of the chunk. The same chunk and seed always return the same buffers. Water, lakes, glaciers, and slopes past the kind limit place nothing. Rivers keep grass and drop trees and rocks. Biome, moisture, and altitude pick the family, so forest, grassland, desert scrub, and tundra do not share a silhouette. The worker attaches the typed arrays to the chunk payload and transfers them. Coarse chunks (grid step above 28 m) stay empty. The renderer instances two mesh variants, a simpler mesh, and a billboard, with overlapping distance fades and a short scale-in, and the shader bends the crown with the wind. Close terrain adds a triplanar detail normal and albedo tint that fades by about 155 m. The airless moon and lava presets turn vegetation off.
+
+Screenshots, seed 1, quality high, clouds off: `docs/screenshots/phase-11/seed-1-forest.png`, `seed-1-grassland.png`, `seed-1-desert.png`, `seed-1-tundra.png`. `pnpm perf` records the orbit flight and a scripted forest walk, including draw calls.
+
+**Unfinished.** Weather, aurora, and the phase 9 presets and moons. The globe view and exports from the phase 10 plan are still out of this task.
+
+**Known issues.** Raising vegetation density rebuilds chunks, because the instance buffers travel with the mesh. Scatter radius, detail strength, and wind sway do not. A newly loaded chunk scales its instances up from zero over about half a second, so a teleport can show a brief empty patch. The orbit flight stays on the 16.7 ms vsync. A scripted walk through temperate forest at medium quality averaged about 29 ms (worst about 50 ms) with roughly 5,000 instances and about 100 draw calls. On seed 1 the flattest temperate forest is a slope above the coast, so the close shot shows grass on that slope more than a stand of trunks. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.
+
 ## 2026-12-11 — Phase 11 weather
 
 **Changed.** `PlanetParams` is version 12. The Weather group adds `weatherIntensity`, `stormFrequency`, `auroraStrength`, `magneticField`, and `weatherFrozen`. Cloud coverage and wind strength stay the existing Clouds and Climate sliders. `sampleWeather(params, direction, timeSeconds)` returns precipitation, cloud cover, fog, wind, dust, haze, storm, lightning, and aurora, or `null` when `atmosphereDensity` is 0. Temperature gates rain and snow (none of one at or below 0°C, none of the other at or above 2°C, so tropics cannot snow). Moisture and the climate rainfall set the intensity. Hot dry land gets dust and haze. Coasts and cool damp air get fog. Storms are low-frequency noise advected by the prevailing wind. `weatherCloudField` is a cached equirectangular mean of that cover, and the cloud shell drifts storm noise with the same wind belts. Aurora sits on a seeded magnetic pole when the atmosphere and the magnetic field are both on. The five weather-only keys are left out of the climate bake key and the chunk cache key.
@@ -245,3 +259,13 @@ Screenshots, seed 1, weather clock frozen at the searched state so daylight does
 **Known issues.** The cloud shell's storm noise is value noise, not the engine's simplex fbm, so an overhead cell is only approximately the storm under the camera. A climate cube-face seam can still step the weather. The fog band is about a climate cell wide, kilometers on the default planet. Grass is not the scatter system. Headless frames at a few hundred meters show coarse chunks; the close-up mesh is the same LOD path as walking.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons. The other Phase 11 branch can replace the tufts with instanced scatter.
+
+## 2026-12-11 — Weather merged onto surface scatter
+
+**Changed.** The weather branch was merged onto main after surface scatter landed. `PlanetParams` stays version 12 and now carries both the Scatter group and the Weather group. The terrain shader applies the close-range detail, then rain darkening and snow tint. The moon preset turns vegetation and the weather sliders off. Scatter radius, detail strength, and wind sway stay out of the chunk cache key. The five weather sliders stay out of the climate bake key and the chunk cache key.
+
+**Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope. The weather layer still draws a handful of camera-local grass tufts on top of the instanced scatter.
+
+**Known issues.** Those tufts and the scatter grass can both show on a vegetated biome. The cloud shell's storm noise is still value noise, so an overhead cell only approximates the storm under the camera. A climate cube-face seam can still step the weather. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons. The camera-local tufts can go once scatter grass is the only vegetation.

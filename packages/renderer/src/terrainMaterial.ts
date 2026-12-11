@@ -22,6 +22,8 @@ uniform float uRadius;
 uniform vec3 uSunDirection;
 uniform float uAtmosphereDensity;
 uniform sampler2D uTriplanarMap;
+uniform sampler2D uDetailMap;
+uniform float uSurfaceDetail;
 uniform sampler2D uBiomePalette;
 uniform sampler2D uMaterialPalette;
 uniform float uBiomeCount;
@@ -36,6 +38,7 @@ varying float vBiomeWeight;
 varying float vMaterialId;
 varying float vRiverMask;
 varying vec3 vWorldPos;
+varying vec3 vEyePos;
 varying vec3 vGrainPos;
 varying vec3 vSaltPos;
 varying vec3 vWorldNormal;
@@ -58,6 +61,29 @@ vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 normal, float tilesPerMeter) 
   vec3 yColor = texture2D(tex, pos.xz * tilesPerMeter).rgb;
   vec3 zColor = texture2D(tex, pos.xy * tilesPerMeter).rgb;
   return xColor * blend.x + yColor * blend.y + zColor * blend.z;
+}
+
+float detailFade() {
+  // The high-frequency grain aliases from orbit. It is only allowed near the camera.
+  return (1.0 - smoothstep(26.0, 155.0, length(vEyePos))) * uSurfaceDetail;
+}
+
+float detailFrequency() {
+  if (abs(vMaterialId - 6.0) < 0.5) return 1.7;
+  if (abs(vMaterialId - 7.0) < 0.5) return 2.1;
+  if (abs(vMaterialId - 8.0) < 0.5) return 0.32;
+  if (vSlope > 0.6) return 0.5;
+  if (abs(vBiomeId - 7.0) < 0.5) return 1.45;
+  if (abs(vBiomeId - 2.0) < 0.5) return 0.7;
+  if (abs(vBiomeId - 5.0) < 0.5) return 1.25;
+  if (abs(vBiomeId - 6.0) < 0.5) return 1.05;
+  return 0.9;
+}
+
+float detailHeight(vec3 pos, float freq) {
+  vec3 sampleColor = sampleTriplanar(uDetailMap, pos, vWorldNormal, freq);
+  float rock = step(0.55, vSlope);
+  return mix(sampleColor.r, sampleColor.g, rock);
 }
 
 float saltCracks(vec3 p) {
@@ -134,6 +160,19 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPo
   vec3 macro = sampleTriplanar(uTriplanarMap, grainPos, worldNormal, 1.0 / 4500.0);
   vec3 tex = macro * 0.65 + grain * 0.35;
   color *= mix(vec3(1.0), tex * 2.0, 0.35);
+  float fade = detailFade();
+  if (fade > 0.02) {
+    float freq = detailFrequency();
+    float fine = detailHeight(grainPos, freq);
+    float detailPatch = detailHeight(grainPos, freq * 0.27);
+    vec3 tint = vec3(1.0);
+    if (abs(vBiomeId - 7.0) < 0.5) tint = vec3(1.08, 0.94, 0.78);
+    else if (abs(vBiomeId - 2.0) < 0.5) tint = vec3(0.9, 0.94, 0.9);
+    else if (abs(vBiomeId - 5.0) < 0.5 || abs(vBiomeId - 6.0) < 0.5) tint = vec3(1.02, 1.05, 0.78);
+    else if (vBiomeId > 2.5 && vBiomeId < 5.5 || abs(vBiomeId - 8.0) < 0.5) tint = vec3(0.86, 1.02, 0.8);
+    color *= mix(1.0, 0.78 + fine * 0.46, fade);
+    color = mix(color, color * tint, fade * 0.4 * detailPatch);
+  }
   float ground = smoothstep(-1.0, 8.0, seaHeight);
   float wet = uWetness * ground * (1.0 - smoothstep(0.5, 0.85, slopeAngle));
   color = mix(color, color * vec3(0.42, 0.52, 0.58), wet * 0.75);
@@ -162,6 +201,9 @@ export interface TerrainReliefUniforms {
   /** Camera modulo 377 m, the common period of the 13 m and 29 m salt grids. */
   uSaltCamera: IUniform<Vector3>;
   uTriplanarMap: IUniform<DataTexture>;
+  uDetailMap: IUniform<DataTexture>;
+  /** 0 leaves the close-range normal and albedo at the orbit grain. */
+  uSurfaceDetail: IUniform<number>;
   uBiomePalette: IUniform<DataTexture>;
   uMaterialPalette: IUniform<DataTexture>;
   uBiomeCount: IUniform<number>;
@@ -212,6 +254,8 @@ export function applyTerrainShader(
   shader.uniforms.uGrainCamera = uniforms.uGrainCamera;
   shader.uniforms.uSaltCamera = uniforms.uSaltCamera;
   shader.uniforms.uTriplanarMap = uniforms.uTriplanarMap;
+  shader.uniforms.uDetailMap = uniforms.uDetailMap;
+  shader.uniforms.uSurfaceDetail = uniforms.uSurfaceDetail;
   shader.uniforms.uBiomePalette = uniforms.uBiomePalette;
   shader.uniforms.uMaterialPalette = uniforms.uMaterialPalette;
   shader.uniforms.uBiomeCount = uniforms.uBiomeCount;
@@ -240,6 +284,7 @@ varying float vBiomeWeight;
 varying float vMaterialId;
 varying float vRiverMask;
 varying vec3 vWorldPos;
+varying vec3 vEyePos;
 varying vec3 vGrainPos;
 varying vec3 vSaltPos;
 varying vec3 vWorldNormal;
@@ -259,6 +304,7 @@ vMaterialId = materialId;
 vRiverMask = riverMask;
 vec3 eye = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWorldPos = eye + uCameraWorld;
+vEyePos = eye;
 vGrainPos = eye + uGrainCamera;
 vSaltPos = eye + uSaltCamera;
 vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
@@ -319,6 +365,25 @@ totalEmissiveRadiance += vec3(1.15, 0.32, 0.04) * materialGlow(vMaterialId);`,
 #endif`,
     "lights_fragment_begin",
   );
+  shader.fragmentShader = mustReplace(
+    shader.fragmentShader,
+    "#include <normal_fragment_begin>",
+    `#include <normal_fragment_begin>
+{
+  float fade = detailFade();
+  if (fade > 0.02) {
+    float freq = detailFrequency();
+    float h = detailHeight(vGrainPos, freq);
+    float hx = detailHeight(vGrainPos + vec3(0.42, 0.0, 0.0), freq);
+    float hy = detailHeight(vGrainPos + vec3(0.0, 0.42, 0.0), freq);
+    float hz = detailHeight(vGrainPos + vec3(0.0, 0.0, 0.42), freq);
+    vec3 grad = vec3(h - hx, h - hy, h - hz);
+    vec3 worldN = normalize(vWorldNormal + grad * fade * 3.2);
+    normal = normalize(mat3(viewMatrix) * worldN);
+  }
+}`,
+    "normal_fragment_begin",
+  );
 }
 
 const cameraByMaterial = new WeakMap<MeshStandardMaterial, Vector3>();
@@ -337,6 +402,68 @@ function placeholderByte(x: number, y: number): number {
   const coarse = (c ^ (c >>> 16)) & 255;
   const mixed = (fine * 0.35 + coarse * 0.65) / 255;
   return Math.round((0.35 + mixed * 0.3) * 255);
+}
+
+function detailHash(x: number, y: number): number {
+  let n = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function detailNoise(x: number, y: number, period: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const tx = x - x0;
+  const ty = y - y0;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sy = ty * ty * (3 - 2 * ty);
+  const wrap = (value: number) => ((value % period) + period) % period;
+  const sample = (ix: number, iy: number) => detailHash(wrap(ix), wrap(iy));
+  const a = sample(x0, y0);
+  const b = sample(x0 + 1, y0);
+  const c = sample(x0, y0 + 1);
+  const d = sample(x0 + 1, y0 + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+/** Tileable height. Red is soft soil, green is a sharper rock grain. */
+export function createDetailTexture(): DataTexture {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = (x / size) * 8;
+      const v = (y / size) * 8;
+      let soft = 0;
+      let sharp = 0;
+      let amplitude = 1;
+      let frequency = 1;
+      let total = 0;
+      for (let octave = 0; octave < 4; octave += 1) {
+        const period = 8 * frequency;
+        const n = detailNoise(u * frequency, v * frequency, period);
+        soft += n * amplitude;
+        sharp += Math.abs(n * 2 - 1) * amplitude;
+        total += amplitude;
+        amplitude *= 0.5;
+        frequency *= 2;
+      }
+      const offset = (y * size + x) * 4;
+      data[offset] = Math.round((soft / total) * 255);
+      data[offset + 1] = Math.round((1 - sharp / total) * 255);
+      data[offset + 2] = data[offset] ?? 0;
+      data[offset + 3] = 255;
+    }
+  }
+  const texture = new DataTexture(data, size, size);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  texture.colorSpace = LinearSRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /** Repeatable gray grain. Centered near 0.5 so the shader can scale it around white. */
@@ -381,10 +508,12 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
   material: MeshStandardMaterial;
   uniforms: TerrainReliefUniforms;
   texture: DataTexture;
+  detailTexture: DataTexture;
   biomeTexture: DataTexture;
   materialTexture: DataTexture;
 } {
   const texture = createPlaceholderTexture();
+  const detailTexture = createDetailTexture();
   const biomeTexture = paletteTexture(
     palettes?.biomeRgba ?? new Uint8Array(4),
     palettes?.biomeCount ?? 1,
@@ -402,6 +531,8 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     uGrainCamera: { value: new Vector3() },
     uSaltCamera: { value: new Vector3() },
     uTriplanarMap: { value: texture },
+    uDetailMap: { value: detailTexture },
+    uSurfaceDetail: { value: 0.75 },
     uBiomePalette: { value: biomeTexture },
     uMaterialPalette: { value: materialTexture },
     uBiomeCount: { value: palettes?.biomeCount ?? 1 },
@@ -419,5 +550,5 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);
   };
-  return { material, uniforms, texture, biomeTexture, materialTexture };
+  return { material, uniforms, texture, detailTexture, biomeTexture, materialTexture };
 }

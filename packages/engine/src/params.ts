@@ -36,10 +36,13 @@ export interface ParamMeta {
  * Version 10 adds dunes, salt flats, and island shelves. Amount, frequency,
  * shelf width, and archipelago density at 0 leave the height field unchanged.
  * Dune scale and shelf width are meters.
- * Version 11 adds hydrology.
- * Version 12 adds weather. Intensity, storm frequency, aurora, and the
- * magnetic field do not change the climate bake. Cloud coverage and wind
- * stay the existing cloud and climate sliders.
+ * Version 11 adds hydrology. River density 0 removes the network.
+ * Version 12 adds surface scatter and weather. Scatter densities scale how
+ * many instances a fine chunk places. Scatter radius is meters. Detail
+ * strength and wind sway are shader uniforms and do not move a vertex.
+ * Weather intensity, storm frequency, aurora, and the magnetic field do
+ * not change the climate bake. Cloud coverage and wind stay the existing
+ * cloud and climate sliders.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -671,6 +674,51 @@ export const PLANET_PARAM_REGISTRY = [
     default: 1,
     step: 0.05,
     group: "Hydrology",
+  },
+  {
+    key: "vegetationDensity",
+    label: "Vegetation density",
+    min: 0,
+    max: 2,
+    default: 1,
+    step: 0.01,
+    group: "Scatter",
+  },
+  {
+    key: "scatterRadius",
+    label: "Scatter radius (m)",
+    min: 80,
+    max: 4_000,
+    default: 560,
+    step: 20,
+    group: "Scatter",
+  },
+  {
+    key: "rockDensity",
+    label: "Rock density",
+    min: 0,
+    max: 2,
+    default: 0.7,
+    step: 0.01,
+    group: "Scatter",
+  },
+  {
+    key: "surfaceDetail",
+    label: "Detail strength",
+    min: 0,
+    max: 1,
+    default: 0.75,
+    step: 0.01,
+    group: "Scatter",
+  },
+  {
+    key: "windSway",
+    label: "Wind sway",
+    min: 0,
+    max: 2,
+    default: 0.85,
+    step: 0.01,
+    group: "Scatter",
   },
   {
     key: "weatherIntensity",

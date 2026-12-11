@@ -54,6 +54,17 @@ export interface ChunkMeshPayload {
   gridSize?: number;
   planetRadius?: number;
   seaLevel?: number;
+  /** Instances placed for this chunk. Empty when the grid is too coarse. */
+  scatterCount?: number;
+  scatterPositions?: Float32Array;
+  scatterYaw?: Float32Array;
+  scatterScale?: Float32Array;
+  scatterPhase?: Float32Array;
+  scatterKind?: Uint8Array;
+  scatterFamily?: Uint8Array;
+  scatterVariant?: Uint8Array;
+  scatterColor?: Uint8Array;
+  scatterRank?: Uint8Array;
 }
 
 export interface ChunkMeshSource {
@@ -76,6 +87,8 @@ export interface ChunkMeshFrame {
   wetness?: number;
   /** Local snow tint, 0–1. */
   snowCover?: number;
+  /** Close-range normal and albedo strength. 0 disables the detail. */
+  surfaceDetail?: number;
 }
 
 export interface ChunkMeshStats {
@@ -132,10 +145,16 @@ export function createChunkMeshManager(
     materialPalette?: Uint8Array;
     biomeCount?: number;
     materialCount?: number;
+    onResident?: {
+      add(payload: ChunkMeshPayload): void;
+      remove(key: string): void;
+      clear(): void;
+    };
   },
 ): ChunkMeshManager {
   const buildsPerFrame = options?.buildsPerFrame ?? DEFAULT_BUILDS_PER_FRAME;
   const attachments = options?.attachments ?? [];
+  const onResident = options?.onResident;
   const resident = new Map<string, Resident>();
   const ready = new Map<string, ChunkMeshPayload>();
   const pending = new Set<string>();
@@ -187,11 +206,13 @@ export function createChunkMeshManager(
     }
     entry.mesh.removeFromParent();
     entry.mesh.geometry.dispose();
+    onResident?.remove(entry.key);
   }
 
   function clearResidents(): void {
     for (const entry of resident.values()) disposeMesh(entry);
     resident.clear();
+    onResident?.clear();
     ready.clear();
     pending.clear();
     generated = 0;
@@ -287,6 +308,7 @@ export function createChunkMeshManager(
       boundingRadius: payload.boundingRadius,
       extras,
     });
+    onResident?.add(payload);
     lastGenerateMs = payload.generateMs;
     totalGenerateMs += payload.generateMs;
     generated += 1;
@@ -328,6 +350,9 @@ export function createChunkMeshManager(
       }
       if (next.wetness !== undefined) terrain.uniforms.uWetness.value = next.wetness;
       if (next.snowCover !== undefined) terrain.uniforms.uSnowCover.value = next.snowCover;
+      if (next.surfaceDetail !== undefined) {
+        terrain.uniforms.uSurfaceDetail.value = next.surfaceDetail;
+      }
       if (next.cacheKey !== cacheKey) {
         generation += 1;
         cacheKey = next.cacheKey;
@@ -401,6 +426,7 @@ export function createChunkMeshManager(
       unlitMaterial.dispose();
       terrain.material.dispose();
       terrain.texture.dispose();
+      terrain.detailTexture.dispose();
       terrain.biomeTexture.dispose();
       terrain.materialTexture.dispose();
       frame = null;
