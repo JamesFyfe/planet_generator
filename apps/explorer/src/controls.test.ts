@@ -37,6 +37,7 @@ describe("controlsFromRegistry", () => {
       "Salt flats",
       "Islands",
       "Hydrology",
+      "Weather",
     ]);
   });
 });

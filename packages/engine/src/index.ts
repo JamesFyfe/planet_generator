@@ -2,9 +2,11 @@ export { normalizeSeed, createPrng } from "./prng";
 export {
   PLANET_PARAMS_VERSION,
   PLANET_PARAM_REGISTRY,
+  WEATHER_VISUAL_PARAMS,
   clampPlanetParam,
   defaultPlanetParams,
   isPlanetParamKey,
+  isWeatherVisualParam,
   paramMeta,
 } from "./params";
 export { billow, domainWarp, fbm, ridgedMultifractal, simplex3, worley } from "./noise";
@@ -72,6 +74,19 @@ export { SALT_LAYER_ORDER, saltLayer } from "./features/salt";
 export { applyFeatureHeight, prepareChunkFeatures } from "./features/compose";
 export { queryGround, queryGroundHeight, waterSurface } from "./ground";
 export {
+  PRECIP_NONE,
+  PRECIP_RAIN,
+  PRECIP_SNOW,
+  RAIN_TEMPERATURE_C,
+  SNOW_TEMPERATURE_C,
+  STORM_DRIFT_PER_SECOND,
+  TROPICAL_TEMPERATURE_C,
+  directionFromEquirect,
+  magneticPole,
+  sampleWeather,
+  weatherCloudField,
+} from "./weather/weather";
+export {
   EYE_HEIGHT,
   FLY_CLEARANCE,
   GRAVITY,
@@ -99,6 +114,7 @@ export type { PlanetSample } from "./sample";
 export type { Planet } from "./planet";
 export type { GroundHit } from "./ground";
 export type { BodyInput, BodyState, FlyInput, FlyPose } from "./locomotion";
+export type { WeatherCloudField, WeatherState } from "./weather/weather";
 export type { PlanetMeshData } from "./cubeSphere";
 export type { ChunkData, ChunkRequest } from "./chunk";
 export type { BakeSample, GlobalBake, GlobalBakePayload } from "./tectonics/bake";

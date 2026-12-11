@@ -134,6 +134,10 @@ export const PLANET_PRESETS = [
       rainfallScale: 0,
       carvingStrength: 0,
       glacierExtent: 0,
+      weatherIntensity: 0,
+      stormFrequency: 0,
+      auroraStrength: 0,
+      magneticField: 0,
     }),
   },
   {

@@ -72,6 +72,10 @@ export interface ChunkMeshFrame {
   sunDirection?: Vec3;
   /** 0 is airless. The sky fill fades with this. */
   atmosphereDensity?: number;
+  /** Local rain darkening, 0–1. */
+  wetness?: number;
+  /** Local snow tint, 0–1. */
+  snowCover?: number;
 }
 
 export interface ChunkMeshStats {
@@ -322,6 +326,8 @@ export function createChunkMeshManager(
       if (next.atmosphereDensity !== undefined) {
         terrain.uniforms.uAtmosphereDensity.value = next.atmosphereDensity;
       }
+      if (next.wetness !== undefined) terrain.uniforms.uWetness.value = next.wetness;
+      if (next.snowCover !== undefined) terrain.uniforms.uSnowCover.value = next.snowCover;
       if (next.cacheKey !== cacheKey) {
         generation += 1;
         cacheKey = next.cacheKey;

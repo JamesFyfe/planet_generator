@@ -5,6 +5,7 @@ import {
   formatAltitude,
   formatClock,
   formatExploreHud,
+  formatWeather,
   formatSpeed,
   localSolarHours,
   neutralInput,
@@ -29,8 +30,16 @@ describe("explore hud", () => {
         speed: 4.2,
         biome: "grassland",
         timeOfDay: "09:15",
+        weather: "rain 0.40",
       }),
-    ).toBe("mode walk\naltitude 1.7 m\nspeed 4.2 m/s\nbiome grassland\ntime 09:15");
+    ).toBe(
+      "mode walk\naltitude 1.7 m\nspeed 4.2 m/s\nbiome grassland\ntime 09:15\nweather rain 0.40",
+    );
+    expect(formatWeather(null)).toBe("none");
+    expect(formatWeather({ rain: 0.5, snow: 0, dust: 0.1, fog: 0, storm: 0.6 })).toBe(
+      "storm rain 0.50",
+    );
+    expect(formatWeather({ rain: 0, snow: 0.4, dust: 0, fog: 0, storm: 0 })).toBe("snow 0.40");
   });
 
   it("reads noon when the sun and the observer share a longitude", () => {

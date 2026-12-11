@@ -26,6 +26,8 @@ uniform sampler2D uBiomePalette;
 uniform sampler2D uMaterialPalette;
 uniform float uBiomeCount;
 uniform float uMaterialCount;
+uniform float uWetness;
+uniform float uSnowCover;
 varying float vSeaHeight;
 varying float vSlope;
 varying float vBiomeId;
@@ -132,6 +134,13 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPo
   vec3 macro = sampleTriplanar(uTriplanarMap, grainPos, worldNormal, 1.0 / 4500.0);
   vec3 tex = macro * 0.65 + grain * 0.35;
   color *= mix(vec3(1.0), tex * 2.0, 0.35);
+  float ground = smoothstep(-1.0, 8.0, seaHeight);
+  float wet = uWetness * ground * (1.0 - smoothstep(0.5, 0.85, slopeAngle));
+  color = mix(color, color * vec3(0.42, 0.52, 0.58), wet * 0.75);
+  color = mix(color, vec3(0.75, 0.84, 0.9), wet * 0.16);
+  float snowCover = uSnowCover * ground * (1.0 - smoothstep(0.42, 0.82, slopeAngle));
+  snowCover *= 1.0 - materialGlow(vMaterialId);
+  color = mix(color, vec3(0.94, 0.97, 0.99), snowCover * 0.9);
   return color;
 }
 `;
@@ -157,6 +166,10 @@ export interface TerrainReliefUniforms {
   uMaterialPalette: IUniform<DataTexture>;
   uBiomeCount: IUniform<number>;
   uMaterialCount: IUniform<number>;
+  /** 0–1 rain darkening for the ground under the camera. */
+  uWetness: IUniform<number>;
+  /** 0–1 snow tint for the ground under the camera. */
+  uSnowCover: IUniform<number>;
 }
 
 export interface TerrainPalettes {
@@ -203,6 +216,8 @@ export function applyTerrainShader(
   shader.uniforms.uMaterialPalette = uniforms.uMaterialPalette;
   shader.uniforms.uBiomeCount = uniforms.uBiomeCount;
   shader.uniforms.uMaterialCount = uniforms.uMaterialCount;
+  shader.uniforms.uWetness = uniforms.uWetness;
+  shader.uniforms.uSnowCover = uniforms.uSnowCover;
 
   shader.vertexShader = mustReplace(
     shader.vertexShader,
@@ -273,7 +288,9 @@ roughnessFactor = mix(roughnessFactor, 0.38, materialGlow(vMaterialId));
 roughnessFactor = mix(roughnessFactor, 0.8, step(5.5, vMaterialId) * (1.0 - step(6.5, vMaterialId)));
 roughnessFactor = mix(roughnessFactor, 0.4, step(6.5, vMaterialId) * (1.0 - step(7.5, vMaterialId)));
 roughnessFactor = mix(roughnessFactor, 0.14, step(7.5, vMaterialId) * (1.0 - step(8.5, vMaterialId)));
-roughnessFactor = mix(roughnessFactor, 0.2, clamp(vRiverMask, 0.0, 1.0));`,
+roughnessFactor = mix(roughnessFactor, 0.2, clamp(vRiverMask, 0.0, 1.0));
+roughnessFactor = mix(roughnessFactor, 0.16, uWetness * step(0.0, vSeaHeight));
+roughnessFactor = mix(roughnessFactor, 0.48, uSnowCover * step(0.0, vSeaHeight));`,
     "roughnessmap_fragment",
   );
   // `irradiance` is declared by lights_fragment_begin for the standard
@@ -389,13 +406,15 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     uMaterialPalette: { value: materialTexture },
     uBiomeCount: { value: palettes?.biomeCount ?? 1 },
     uMaterialCount: { value: palettes?.materialCount ?? 1 },
+    uWetness: { value: 0 },
+    uSnowCover: { value: 0 },
   };
   const material = new MeshStandardMaterial({
     roughness: 0.9,
     metalness: 0,
     vertexColors: false,
   });
-  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v7";
+  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v8";
   cameraByMaterial.set(material, uniforms.uCameraWorld.value);
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);

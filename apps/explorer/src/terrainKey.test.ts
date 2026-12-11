@@ -12,6 +12,14 @@ describe("terrain cache key", () => {
       rotationPeriod: 8,
     });
     expect(visual).toBe(base);
+    const weather = terrainCacheKey("terrain", {
+      ...defaultPlanetParams(),
+      weatherIntensity: 0.2,
+      stormFrequency: 1.4,
+      weatherFrozen: 1,
+      auroraStrength: 0,
+    });
+    expect(weather).toBe(base);
     expect(terrainCacheKey("terrain", { ...defaultPlanetParams(), atmosphereDensity: 0 })).not.toBe(
       base,
     );

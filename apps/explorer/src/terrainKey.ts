@@ -1,4 +1,4 @@
-import { PLANET_PARAM_REGISTRY, type PlanetParams } from "@planet/engine";
+import { PLANET_PARAM_REGISTRY, isWeatherVisualParam, type PlanetParams } from "@planet/engine";
 
 /**
  * Drawn by the renderer. They must not throw the chunk set away.
@@ -20,7 +20,7 @@ const VISUAL_ONLY = new Set<string>([
 export function terrainCacheKey(channel: string, params: PlanetParams): string {
   const parts = [channel];
   for (const meta of PLANET_PARAM_REGISTRY) {
-    if (VISUAL_ONLY.has(meta.key)) continue;
+    if (VISUAL_ONLY.has(meta.key) || isWeatherVisualParam(meta.key)) continue;
     parts.push(String(params[meta.key]));
   }
   return parts.join(":");

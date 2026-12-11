@@ -231,3 +231,17 @@ Screenshots, seed 1, default params, clouds off: `docs/screenshots/phase-10/seed
 **Known issues.** The lake mask is still the 64-cell grid, so a shore can step by about a cell. A closed mountain valley still fills to its spill, which is a lake in the valley rather than a pond on the slope. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-11 — Phase 11 weather
+
+**Changed.** `PlanetParams` is version 12. The Weather group adds `weatherIntensity`, `stormFrequency`, `auroraStrength`, `magneticField`, and `weatherFrozen`. Cloud coverage and wind strength stay the existing Clouds and Climate sliders. `sampleWeather(params, direction, timeSeconds)` returns precipitation, cloud cover, fog, wind, dust, haze, storm, lightning, and aurora, or `null` when `atmosphereDensity` is 0. Temperature gates rain and snow (none of one at or below 0°C, none of the other at or above 2°C, so tropics cannot snow). Moisture and the climate rainfall set the intensity. Hot dry land gets dust and haze. Coasts and cool damp air get fog. Storms are low-frequency noise advected by the prevailing wind. `weatherCloudField` is a cached equirectangular mean of that cover, and the cloud shell drifts storm noise with the same wind belts. Aurora sits on a seeded magnetic pole when the atmosphere and the magnetic field are both on. The five weather-only keys are left out of the climate bake key and the chunk cache key.
+
+The explorer samples weather once per frame at the camera and passes it to the renderer. Rain, snow, and dust are camera-space particles. Fog is exponential and fades with altitude. The terrain shader darkens when wet and tints when snowy. A few grass tufts on vegetated biomes sway with the wind. Lightning is a short deterministic flash. None of this runs for an airless body. The moon preset turns the new sliders off.
+
+Screenshots, seed 1, weather clock frozen at the searched state so daylight does not advect the cell away: `docs/screenshots/phase-11/seed-1-rain.png` (storm rain 1.00 over bare rock), `seed-1-snow.png` (snow 0.21 on the ice cap), `seed-1-dust.png` (dust 0.30 on a beach), `seed-1-fog.png` (temperate forest in a fog bank; the HUD still leads with the rain).
+
+**Unfinished.** Instanced vegetation and surface detail live on the other Phase 11 branch. This branch only sways a handful of camera-local tufts. Phase 9 presets and moons, the globe view, and export are still out of scope.
+
+**Known issues.** The cloud shell's storm noise is value noise, not the engine's simplex fbm, so an overhead cell is only approximately the storm under the camera. A climate cube-face seam can still step the weather. The fog band is about a climate cell wide, kilometers on the default planet. Grass is not the scatter system. Headless frames at a few hundred meters show coarse chunks; the close-up mesh is the same LOD path as walking.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons. The other Phase 11 branch can replace the tufts with instanced scatter.
