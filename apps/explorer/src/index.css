@@ -120,3 +120,25 @@ body,
   margin: 6px 0 0;
   opacity: 0.75;
 }
+
+.explore-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 3;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 10px;
+  background: rgba(8, 12, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.explore-hud pre {
+  margin: 0;
+  font: inherit;
+}

@@ -112,6 +112,27 @@ export function chunkKey(request: ChunkRequest): string {
   return `${request.face}:${request.lod}:${request.x}:${request.y}`;
 }
 
+/**
+ * Meters between adjacent grid vertices.
+ * Feature fade and the ground-height comparison both use this step, so a
+ * collision sample taken at the same step hits the height the mesh stored.
+ */
+export function chunkGridStepMeters(params: PlanetParams, request: ChunkRequest): number {
+  assertRequest(request);
+  if (!Number.isFinite(params.radius) || params.radius <= 0) {
+    throw new Error("radius must be a finite number > 0");
+  }
+  const { u0, u1, v0, v1 } = chunkPatch(request);
+  const midV = (v0 + v1) / 2;
+  const edgeLength =
+    params.radius *
+    angularDistance(
+      spherifyCube(cubeFacePoint(request.face, u0, midV)),
+      spherifyCube(cubeFacePoint(request.face, u1, midV)),
+    );
+  return edgeLength / (CHUNK_GRID_SIZE - 1);
+}
+
 function surfaceVertex(i: number, j: number): number {
   return j * CHUNK_GRID_SIZE + i;
 }
@@ -260,13 +281,8 @@ export function buildChunk(params: PlanetParams, request: ChunkRequest): ChunkDa
   const midU = (u0 + u1) / 2;
   const midV = (v0 + v1) / 2;
   const centerDir = spherifyCube(cubeFacePoint(request.face, midU, midV));
-  const edgeLength =
-    params.radius *
-    angularDistance(
-      spherifyCube(cubeFacePoint(request.face, u0, midV)),
-      spherifyCube(cubeFacePoint(request.face, u1, midV)),
-    );
-  const gridStep = edgeLength / (grid - 1);
+  const gridStep = chunkGridStepMeters(params, request);
+  const edgeLength = gridStep * (grid - 1);
   // Corners are not equidistant after the cube is spherified, so the query
   // cap has to reach the farthest one or that corner drops a real stamp.
   let chunkRadius = 0;

@@ -22,9 +22,11 @@ describe("terrain material", () => {
     expect(shader.fragmentShader).toContain("paletteLookup");
     expect(shader.fragmentShader).toContain("uBiomePalette");
     expect(shader.vertexShader).toContain("uniform vec3 uCameraWorld");
-    expect(shader.vertexShader).toContain(
-      "vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz + uCameraWorld;",
-    );
+    expect(shader.vertexShader).toContain("vWorldPos = eye + uCameraWorld;");
+    expect(shader.vertexShader).toContain("vGrainPos = eye + uGrainCamera;");
+    expect(shader.vertexShader).toContain("vSaltPos = eye + uSaltCamera;");
+    expect(shader.uniforms.uGrainCamera).toBe(terrain.uniforms.uGrainCamera);
+    expect(shader.uniforms.uSaltCamera).toBe(terrain.uniforms.uSaltCamera);
     expect(shader.fragmentShader).toContain("uniform vec3 uSunDirection");
     expect(shader.fragmentShader).toContain("irradiance += vec3(0.62, 0.70, 0.82)");
     expect(shader.uniforms.uSunDirection).toBe(terrain.uniforms.uSunDirection);

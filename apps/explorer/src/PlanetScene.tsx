@@ -1,9 +1,12 @@
 import {
   BIOME_COUNT,
   MATERIAL_COUNT,
+  biomeDebugId,
   biomePaletteRgba,
   createPlanet,
   materialPaletteRgba,
+  queryGround,
+  landBody,
   selectChunkPlan,
   terrainRelief,
 } from "@planet/engine";
@@ -17,32 +20,36 @@ import { Group, PerspectiveCamera } from "three";
 import { ensureGlobalBake } from "./bakeClient";
 import { createPlanetChunkSource } from "./chunkSource";
 import { formatChunkStats } from "./chunkStats";
-import { applyOrbitDrag, pitchedLook, spherical, surfacePitch, viewUp } from "./orbit";
-import type { OrbitVec } from "./orbit";
+import {
+  createExploreState,
+  formatClock,
+  formatExploreHud,
+  localSolarHours,
+  spinAxis,
+  stepExplore,
+} from "./explore";
+import type { ControlInput, ExploreFrame, OrbitView } from "./explore";
+import { applyOrbitDrag, spherical } from "./orbit";
 import { findFieldPose, findShorePose, findSunsetPose } from "./shots";
 import { usePlanetStore } from "./store";
 import { terrainCacheKey } from "./terrainKey";
 
-const ORBIT_RADIUS_SCALE = 3.2;
-const MAX_RADIUS_SCALE = 6;
-const SURFACE_CLEARANCE_M = 40;
 const MESH_REBUILD_DELAY_MS = 80;
-
-interface OrbitState {
-  theta: number;
-  phi: number;
-  distance: number;
-  glance: OrbitVec | null;
-  /** Null follows altitude. A number forces the horizon pitch for a shot. */
-  pitchOverride: number | null;
-}
+const LOOK_SPEED = 0.0022;
+const ORBIT_RADIUS_SCALE = 3.2;
 
 interface PlanetCameraApi {
-  setView: (view: Partial<OrbitState>) => void;
-  getView: () => OrbitState;
+  setView: (view: Partial<OrbitView>) => void;
+  getView: () => OrbitView;
 }
 
-export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement | null> }) {
+export function PlanetScene({
+  statsRef,
+  hudRef,
+}: {
+  statsRef: RefObject<HTMLPreElement | null>;
+  hudRef: RefObject<HTMLPreElement | null>;
+}) {
   const params = usePlanetStore((state) => state.params);
   const debugChannel = usePlanetStore((state) => state.debugChannel);
   const timeScale = usePlanetStore((state) => state.timeScale);
@@ -51,14 +58,11 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
   const size = useThree((state) => state.size);
   const gl = useThree((state) => state.gl);
   const root = useMemo(() => new Group(), []);
-  const orbit = useRef<OrbitState>({
-    theta: 0.75,
-    phi: 0.95,
-    distance: -1,
-    glance: null,
-    pitchOverride: null,
-  });
-  const radiusScale = useRef(0);
+  const explore = useRef(createExploreState());
+  const frameRef = useRef<ExploreFrame | null>(null);
+  const keysRef = useRef(new Set<string>());
+  const pointerRef = useRef({ x: 0, y: 0 });
+  const edgeRef = useRef({ fly: false, land: false, jump: false });
   const timeRef = useRef(0);
   const timeScaleRef = useRef(timeScale);
   timeScaleRef.current = timeScale;
@@ -125,17 +129,25 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
 
   useEffect(() => {
     const element = gl.domElement;
-    const state = orbit.current;
+    const orbit = explore.current.orbit;
     let dragging = false;
     let pointerX = 0;
     let pointerY = 0;
 
+    const typing = (event: Event) => {
+      const target = event.target;
+      return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+    };
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
       dragging = true;
       pointerX = event.clientX;
       pointerY = event.clientY;
       element.setPointerCapture(event.pointerId);
+      if (explore.current.mode !== "orbit") {
+        const lock = element.requestPointerLock();
+        void Promise.resolve(lock).catch(() => undefined);
+      }
     };
     const onPointerUp = (event: PointerEvent) => {
       dragging = false;
@@ -143,24 +155,43 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
         element.releasePointerCapture(event.pointerId);
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (!dragging) return;
-      const dx = event.clientX - pointerX;
-      const dy = event.clientY - pointerY;
+      const locked = document.pointerLockElement === element;
+      if (explore.current.mode !== "orbit" && (locked || dragging)) {
+        pointerRef.current.x += locked ? event.movementX : event.clientX - pointerX;
+        pointerRef.current.y += locked ? event.movementY : event.clientY - pointerY;
+      } else if (dragging) {
+        applyOrbitDrag(orbit, event.clientX - pointerX, event.clientY - pointerY);
+        orbit.glance = null;
+        orbit.pitchOverride = null;
+      }
       pointerX = event.clientX;
       pointerY = event.clientY;
-      applyOrbitDrag(state, dx, dy);
-      state.glance = null;
-      state.pitchOverride = null;
     };
     const onWheel = (event: WheelEvent) => {
+      if (explore.current.mode !== "orbit") return;
       event.preventDefault();
-      state.distance *= Math.exp(event.deltaY * 0.0012);
+      orbit.distance *= Math.exp(event.deltaY * 0.0012);
     };
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-      if (event.key === "=" || event.key === "+" || event.key === "]") state.distance *= 0.85;
-      else if (event.key === "-" || event.key === "_" || event.key === "[") state.distance *= 1.18;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (typing(event)) return;
+      keysRef.current.add(event.code);
+      if (event.repeat) return;
+      if (event.code === "KeyF") edgeRef.current.fly = true;
+      else if (event.code === "KeyG") edgeRef.current.land = true;
+      else if (event.code === "Space") edgeRef.current.jump = true;
+      if (explore.current.mode === "orbit") {
+        if (event.key === "=" || event.key === "+" || event.key === "]") orbit.distance *= 0.85;
+        else if (event.key === "-" || event.key === "_" || event.key === "[")
+          orbit.distance *= 1.18;
+      } else if (event.code === "Space") {
+        event.preventDefault();
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      keysRef.current.delete(event.code);
+    };
+    const onBlur = () => {
+      keysRef.current.clear();
     };
 
     element.addEventListener("pointerdown", onPointerDown);
@@ -168,27 +199,33 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     element.addEventListener("pointercancel", onPointerUp);
     element.addEventListener("pointermove", onPointerMove);
     element.addEventListener("wheel", onWheel, { passive: false });
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       element.removeEventListener("pointerdown", onPointerDown);
       element.removeEventListener("pointerup", onPointerUp);
       element.removeEventListener("pointercancel", onPointerUp);
       element.removeEventListener("pointermove", onPointerMove);
       element.removeEventListener("wheel", onWheel);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [gl]);
+  }, [gl, pointerRef]);
 
   useEffect(() => {
     const api: PlanetCameraApi = {
       setView(view) {
-        if (view.theta !== undefined) orbit.current.theta = view.theta;
-        if (view.phi !== undefined) orbit.current.phi = view.phi;
-        if (view.distance !== undefined) orbit.current.distance = view.distance;
-        if ("glance" in view) orbit.current.glance = view.glance ?? null;
-        if ("pitchOverride" in view) orbit.current.pitchOverride = view.pitchOverride ?? null;
+        if (view.theta !== undefined) explore.current.orbit.theta = view.theta;
+        if (view.phi !== undefined) explore.current.orbit.phi = view.phi;
+        if (view.distance !== undefined) explore.current.orbit.distance = view.distance;
+        if ("glance" in view) explore.current.orbit.glance = view.glance ?? null;
+        if ("pitchOverride" in view)
+          explore.current.orbit.pitchOverride = view.pitchOverride ?? null;
+        explore.current.mode = "orbit";
       },
-      getView: () => ({ ...orbit.current }),
+      getView: () => ({ ...explore.current.orbit }),
     };
     const applyPose = (pose: {
       theta: number;
@@ -200,11 +237,12 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     }) => {
       usePlanetStore.getState().setTimeScale(0);
       timeRef.current = pose.timeSeconds;
-      orbit.current.theta = pose.theta;
-      orbit.current.phi = pose.phi;
-      orbit.current.distance = pose.distance;
-      orbit.current.glance = pose.glance;
-      orbit.current.pitchOverride = pose.pitch;
+      explore.current.orbit.theta = pose.theta;
+      explore.current.orbit.phi = pose.phi;
+      explore.current.orbit.distance = pose.distance;
+      explore.current.orbit.glance = pose.glance;
+      explore.current.orbit.pitchOverride = pose.pitch;
+      explore.current.mode = "orbit";
     };
     const shot = {
       setTime: (seconds: number) => {
@@ -232,11 +270,12 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
           }
         }
         timeRef.current = bestTime;
-        orbit.current.theta = 0.75;
-        orbit.current.phi = 0.95;
-        orbit.current.distance = active.radius * ORBIT_RADIUS_SCALE;
-        orbit.current.glance = null;
-        orbit.current.pitchOverride = 0;
+        explore.current.orbit.theta = 0.75;
+        explore.current.orbit.phi = 0.95;
+        explore.current.orbit.distance = active.radius * ORBIT_RADIUS_SCALE;
+        explore.current.orbit.glance = null;
+        explore.current.orbit.pitchOverride = 0;
+        explore.current.mode = "orbit";
       },
       frameSunset: () => {
         const active = planetRef.current;
@@ -349,20 +388,149 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
         store.setParam("cloudDensity", 0);
         store.setParam("cloudCoverage", 0);
         const radius = usePlanetStore.getState().params.radius;
-        orbit.current.distance = radius * ORBIT_RADIUS_SCALE;
-        orbit.current.glance = null;
-        orbit.current.pitchOverride = 0;
+        explore.current.orbit.distance = radius * ORBIT_RADIUS_SCALE;
+        explore.current.orbit.glance = null;
+        explore.current.orbit.pitchOverride = 0;
+        explore.current.mode = "orbit";
+      },
+    };
+    const exploreApi = {
+      snapshot: () => frameRef.current,
+      dropOnSlope: (minSlope: number, maxSlope: number) => {
+        const planet = planetRef.current;
+        if (!planet) return null;
+        let best: { direction: Vec3; slope: number } | null = null;
+        for (let band = 1; band < 9; band++) {
+          const phi = (band / 9) * Math.PI;
+          for (let step = 0; step < 16; step++) {
+            const theta = (step / 16) * Math.PI * 2;
+            const hit = queryGround(planet, spherical(1, theta, phi));
+            if (hit.waterDepth > 0.4) continue;
+            if (hit.slope < minSlope || hit.slope > maxSlope) continue;
+            if (!best || hit.slope > best.slope) {
+              best = { direction: hit.direction, slope: hit.slope };
+            }
+          }
+        }
+        if (!best) return null;
+        const ground = queryGround(planet, best.direction);
+        const distance = ground.terrainRadius + 4;
+        explore.current.body = landBody(
+          {
+            x: best.direction.x * distance,
+            y: best.direction.y * distance,
+            z: best.direction.z * distance,
+          },
+          { x: -best.direction.z, y: 0, z: best.direction.x },
+          ground,
+        );
+        explore.current.mode = "walk";
+        return best.slope;
+      },
+      aimHorizon: () => {
+        const pose =
+          explore.current.mode === "fly"
+            ? explore.current.fly
+            : explore.current.mode === "walk"
+              ? explore.current.body
+              : null;
+        if (!pose) return;
+        const len = Math.hypot(pose.position.x, pose.position.y, pose.position.z);
+        if (len < 1) return;
+        const up = {
+          x: pose.position.x / len,
+          y: pose.position.y / len,
+          z: pose.position.z / len,
+        };
+        const flat = {
+          x: pose.look.x - up.x * (pose.look.x * up.x + pose.look.y * up.y + pose.look.z * up.z),
+          y: pose.look.y - up.y * (pose.look.x * up.x + pose.look.y * up.y + pose.look.z * up.z),
+          z: pose.look.z - up.z * (pose.look.x * up.x + pose.look.y * up.y + pose.look.z * up.z),
+        };
+        let heading = flat;
+        let headingLen = Math.hypot(flat.x, flat.y, flat.z);
+        if (headingLen < 0.2) {
+          heading = { x: -up.z, y: 0, z: up.x };
+          const radial = heading.x * up.x + heading.y * up.y + heading.z * up.z;
+          heading = {
+            x: heading.x - up.x * radial,
+            y: heading.y - up.y * radial,
+            z: heading.z - up.z * radial,
+          };
+          headingLen = Math.hypot(heading.x, heading.y, heading.z);
+        }
+        if (headingLen < 1e-6) return;
+        pose.look = {
+          x: heading.x / headingLen,
+          y: heading.y / headingLen,
+          z: heading.z / headingLen,
+        };
+      },
+      aimDownhill: () => {
+        const planet = planetRef.current;
+        const body = explore.current.mode === "walk" ? explore.current.body : null;
+        if (!planet || !body) return;
+        const ground = queryGround(planet, body.position);
+        const up = ground.direction;
+        const normal = ground.normal;
+        const along = normal.x * up.x + normal.y * up.y + normal.z * up.z;
+        let heading = {
+          x: normal.x - up.x * along,
+          y: normal.y - up.y * along,
+          z: normal.z - up.z * along,
+        };
+        let headingLen = Math.hypot(heading.x, heading.y, heading.z);
+        if (headingLen < 0.08) {
+          heading = { x: -up.z, y: 0, z: up.x };
+          const radial = heading.x * up.x + heading.y * up.y + heading.z * up.z;
+          heading = {
+            x: heading.x - up.x * radial,
+            y: heading.y - up.y * radial,
+            z: heading.z - up.z * radial,
+          };
+          headingLen = Math.hypot(heading.x, heading.y, heading.z);
+        } else {
+          heading = { x: -heading.x, y: -heading.y, z: -heading.z };
+        }
+        if (headingLen < 1e-6) return;
+        body.look = {
+          x: heading.x / headingLen,
+          y: heading.y / headingLen,
+          z: heading.z / headingLen,
+        };
+      },
+      lightHere: () => {
+        const planet = planetRef.current;
+        const frame = frameRef.current;
+        if (!planet || !frame) return;
+        const up = frame.up;
+        const period = planet.params.rotationPeriod * 3600;
+        let bestTime = 0;
+        let best = -2;
+        for (let step = 0; step < 72; step++) {
+          const time = (step / 72) * period;
+          const sun = sunDirection(planet.params.axialTilt, planet.params.rotationPeriod, time);
+          const elev = up.x * sun.x + up.y * sun.y + up.z * sun.z;
+          if (elev > best) {
+            best = elev;
+            bestTime = time;
+          }
+        }
+        timeRef.current = bestTime;
       },
     };
     const host = window as Window & {
       __planetCamera?: PlanetCameraApi;
       __planetShot?: typeof shot;
+      __planetExplore?: typeof exploreApi;
     };
     host.__planetCamera = api;
     host.__planetShot = shot;
+    host.__planetExplore = exploreApi;
     return () => {
       if (host.__planetCamera === api) delete host.__planetCamera;
       if (host.__planetShot === shot) delete host.__planetShot;
+      if (host.__planetExplore === exploreApi) delete host.__planetExplore;
     };
   }, []);
 
@@ -372,36 +540,60 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
     const active = planetRef.current;
     if (!active) return;
     const radius = active.params.radius;
-    const state = orbit.current;
-    if (state.distance < 0 || radiusScale.current === 0) {
-      state.distance = radius * ORBIT_RADIUS_SCALE;
-      radiusScale.current = radius;
-    } else if (radiusScale.current !== radius) {
-      state.distance *= radius / radiusScale.current;
-      radiusScale.current = radius;
-    }
-
-    const unit = spherical(1, state.theta, state.phi);
-    const ground = radius + active.sample(unit).height;
-    const minDistance = ground + SURFACE_CLEARANCE_M;
-    const relief = terrainRelief(active.params);
-    const maxDistance = radius * MAX_RADIUS_SCALE + relief;
-    state.distance = Math.min(maxDistance, Math.max(minDistance, state.distance));
-
-    const cameraWorld = spherical(state.distance, state.theta, state.phi);
-    const altitude = state.distance - ground;
-    const pitch = state.pitchOverride ?? surfacePitch(altitude, radius);
-    const screenUp = viewUp(unit.x, unit.y, unit.z);
-    const aimed = pitchedLook(unit, screenUp, pitch, state.glance);
-    camera.up.set(aimed.up.x, aimed.up.y, aimed.up.z);
+    const keys = keysRef.current;
+    const flying = explore.current.mode === "fly";
+    const input: ControlInput = {
+      forward: (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0),
+      strafe: (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0),
+      vertical: flying
+        ? (keys.has("Space") ? 1 : 0) - (keys.has("KeyC") || keys.has("ControlLeft") ? 1 : 0)
+        : 0,
+      jump: edgeRef.current.jump,
+      sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
+      lookYaw: -pointerRef.current.x * LOOK_SPEED,
+      lookPitch: -pointerRef.current.y * LOOK_SPEED,
+      dt: Math.min(delta, 0.05),
+      toggleFly: edgeRef.current.fly,
+      land: edgeRef.current.land,
+    };
+    edgeRef.current.fly = false;
+    edgeRef.current.land = false;
+    edgeRef.current.jump = false;
+    pointerRef.current.x = 0;
+    pointerRef.current.y = 0;
+    const frame = stepExplore(explore.current, active, input);
+    frameRef.current = frame;
+    const cameraWorld = frame.cameraWorld;
+    camera.up.set(frame.up.x, frame.up.y, frame.up.z);
     camera.position.set(0, 0, 0);
-    camera.lookAt(aimed.look.x, aimed.look.y, aimed.look.z);
-    const clearance = Math.max(1, state.distance - ground);
-    camera.near = Math.max(0.2, Math.min(clearance * 0.1, 2_000));
+    camera.lookAt(frame.look.x, frame.look.y, frame.look.z);
+    const clearance = Math.max(1, frame.altitude);
+    const near =
+      frame.mode === "orbit" && frame.altitude > 80
+        ? Math.max(0.2, Math.min(clearance * 0.1, 2_000))
+        : 0.12;
     const shell = radius + active.params.seaLevel + active.params.atmosphereThickness;
-    camera.far = Math.max(camera.near + 1, state.distance + shell + relief + 2_000);
+    const distance = Math.hypot(cameraWorld.x, cameraWorld.y, cameraWorld.z);
+    const relief = terrainRelief(active.params);
+    camera.near = near;
+    camera.far = Math.max(camera.near + 1, distance + shell + relief + 2_000);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+
+    const sun = sunDirection(
+      active.params.axialTilt,
+      active.params.rotationPeriod,
+      timeRef.current,
+    );
+    if (hudRef.current) {
+      hudRef.current.textContent = formatExploreHud({
+        mode: frame.mode,
+        altitude: frame.altitude,
+        speed: frame.speed,
+        biome: biomeDebugId(frame.biomeId),
+        timeOfDay: formatClock(localSolarHours(frame.up, sun, spinAxis(active.params.axialTilt))),
+      });
+    }
 
     const manager = managerRef.current;
     if (!manager) return;
@@ -411,6 +603,7 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       fovY: (camera.fov * Math.PI) / 180,
       screenHeight: Math.max(1, size.height * gl.getPixelRatio()),
       relief,
+      groundRadius: frame.groundRadius,
     };
     const selectStarted = performance.now();
     const plan = selectChunkPlan(lodInput);
@@ -423,11 +616,6 @@ export function PlanetScene({ statsRef }: { statsRef: RefObject<HTMLPreElement |
       cameraWorld,
       camera,
     });
-    const sun = sunDirection(
-      active.params.axialTilt,
-      active.params.rotationPeriod,
-      timeRef.current,
-    );
     const stats = manager.sync({
       selection: plan.chunks,
       cameraWorld,
