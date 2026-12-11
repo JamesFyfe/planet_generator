@@ -86,6 +86,11 @@ describe("planet parameter registry", () => {
       "rockDensity",
       "surfaceDetail",
       "windSway",
+      "weatherIntensity",
+      "stormFrequency",
+      "auroraStrength",
+      "magneticField",
+      "weatherFrozen",
     ]);
     expect(new Set(PLANET_PARAM_REGISTRY.map((param) => param.group))).toEqual(
       new Set([
@@ -109,6 +114,7 @@ describe("planet parameter registry", () => {
         "Islands",
         "Hydrology",
         "Scatter",
+        "Weather",
       ]),
     );
   });

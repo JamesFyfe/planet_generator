@@ -38,6 +38,7 @@ describe("controlsFromRegistry", () => {
       "Islands",
       "Hydrology",
       "Scatter",
+      "Weather",
     ]);
   });
 });

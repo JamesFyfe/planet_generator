@@ -38,7 +38,7 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 `PLANET_PARAM_REGISTRY` in `@planet/engine` is the only slider list. Each entry has `key`, `label`, `min`, `max`, `default`, `step`, and `group`.
 
-`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`12`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. Version 11 adds hydrology. Version 12 adds surface scatter. Vegetation density, rock density, and the scatter radius change which instances exist. Detail strength and wind sway are shader uniforms. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
+`PlanetParams` is `version` plus every key in `PLANET_PARAM_REGISTRY`. `version` is `PLANET_PARAMS_VERSION` (`12`) and is not a slider. Version 3 replaced the single fBm layer with the layered terrain field. Version 4 adds atmosphere, clouds, and motion. Version 5 adds the tectonic bake. Version 6 adds climate. Version 7 adds craters. Version 8 adds volcanoes. Version 9 adds canyons. Version 10 adds dunes, salt flats, and island shelves. Version 11 adds hydrology. Version 12 adds surface scatter and weather. Vegetation density, rock density, and the scatter radius change which instances exist. Detail strength and wind sway are shader uniforms. Weather intensity, storm frequency, aurora, the magnetic field, and freeze do not change the climate bake or the chunk mesh. `defaultPlanetParams()` builds the object from the registry. `clampPlanetParam` enforces min and max. The explorer store writes through that clamp.
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
@@ -121,6 +121,16 @@ Vegetation density and rock density scale how many instances a fine chunk places
 | rockDensity       | Scatter | 0 – 2, step 0.01 | 0.7     |
 | surfaceDetail     | Scatter | 0 – 1, step 0.01 | 0.75    |
 | windSway          | Scatter | 0 – 2, step 0.01 | 0.85    |
+
+Weather intensity scales precipitation, fog, dust, and storms. Storm frequency is how often an advected cell is a storm. Aurora and the magnetic field are zeroed together: no field means no aurora. Freeze locks the weather clock at 0 while the planet can still spin. Cloud coverage and wind are the existing Clouds and Climate sliders. `WEATHER_VISUAL_PARAMS` are omitted from the climate bake key and from the chunk cache key.
+
+| key              | group   | range            | default |
+| ---------------- | ------- | ---------------- | ------- |
+| weatherIntensity | Weather | 0 – 2, step 0.01 | 1       |
+| stormFrequency   | Weather | 0 – 2, step 0.01 | 0.65    |
+| auroraStrength   | Weather | 0 – 2, step 0.01 | 0.8     |
+| magneticField    | Weather | 0 – 2, step 0.01 | 1       |
+| weatherFrozen    | Weather | 0 – 1, step 1    | 0       |
 
 ## Noise
 
@@ -285,6 +295,16 @@ Accumulation is rainfall times rainfall scale times cell area. Cells above the d
 
 The ocean mesh is unchanged and owns sea level. Rivers and lakes are a second mesh on the same water shader. The bake stores the tectonic thalweg and the lake spill. Detail noise and feature stamps are applied after that bake. A river is a skin of at most 4 m on the rendered bed. A lake is the same kind of shallow layer, and only on the accepted floor, so it does not follow a mountainside up to the spill. A mouth below sea level is left to the ocean. A water quad is emitted only when all four corners are under that surface. A river or a lake is a shallow layer on the ground, so the depth stays in a thin band while the level follows the bed. A quad that jumps in both depth and level is dropped, so a coarse cell cannot bridge a lake and a channel. The lit terrain shader also tints `riverMask` and draws material `ice` (index 8) where the glacier mask is high. Ice is temperature, altitude, and moisture. The airless moon and lava presets turn the hydrology sliders off.
 
+## Weather
+
+`sampleWeather(params, direction, timeSeconds)` returns a `WeatherState`, or `null` when `atmosphereDensity` is 0. The state is precipitation type and intensity, separate rain and snow amounts, cloud cover, fog, wind speed and direction, dust, heat haze, storm, lightning, and aurora. It is a pure function of `(params, seed, direction, time)`. `weatherFrozen` at or above 0.5 samples time 0.
+
+Temperature gates the type. At or below 0°C the rain amount is 0. At or above 2°C the snow amount is 0, which includes every tropical bin (20°C and warmer). Between those edges the two crossfade. Moisture and the climate rainfall, which already carries the orographic shadow, set the intensity. Hot dry land gets dust and haze instead of rain. Cold storms add blizzard snow. Coasts, on a band wide enough for the climate grid, get fog. Deserts, ice, and the open ocean do not get the weather their climate cannot support.
+
+Storm cells are low-frequency noise advected by the prevailing wind at `STORM_DRIFT_PER_SECOND`. The cloud shell samples a cached equirectangular field of mean cover, moisture, and rainfall (`weatherCloudField`) and drifts its own storm noise with the same wind belts, so wet latitudes stay cloudy and dry horse latitudes stay clear. Aurora sits near a seeded magnetic pole when the atmosphere and `magneticField` are both above zero. The renderer fades it on the day side.
+
+The explorer samples weather once per frame at the camera and passes it to the renderer. Rain, snow, and dust are camera-space particles. Fog is exponential and fades with altitude. The terrain shader darkens for rain and tints for snow. A few grass tufts on vegetated biomes sway with the wind. Lightning is a short deterministic flash. None of this runs for an airless body.
+
 ## Exploration
 
 `queryGround(planet, direction)` is the collision sample. It is `surfaceFrame` at full detail, so the height matches `Planet.sample`, and the water surface is sea level when the terrain is below it and `sample.waterLevel` for a lake or river. That is the same absolute height the water meshes draw. `queryGroundHeight(planet, direction, gridStepMeters)` is the height a chunk vertex stores when the chunk was built at that step, including feature fade. Walking calls `queryGround` directly, so a chunk that has not uploaded yet cannot open a hole.
@@ -295,7 +315,7 @@ Orbit is the drag-and-scroll camera. Its closest approach is the terrain or the 
 
 The three.js camera stays at the scene origin. Chunk meshes use `floatingOriginOffset`, the float64 subtraction of the camera from the chunk origin. Grain and salt cracks add `wrapCamera` of that same camera: the 90 m grain and the 13 m salt grid would otherwise step by the float32 ulp of a planet-scale position. Daylight still uses the full camera, because only the direction matters there.
 
-The HUD shows mode (`orbit`, `fly`, `walk`, `wade`, `swim`), altitude above the blocking surface, speed, the biome id, and local solar time. Time stays outside the engine. There is no name or label system.
+The HUD shows mode (`orbit`, `fly`, `walk`, `wade`, `swim`), altitude above the blocking surface, speed, the biome id, local solar time, and the weather under the camera. Time stays outside the engine. There is no name or label system.
 
 ## Surface scatter
 
@@ -309,7 +329,7 @@ The per-chunk cap is 254 instances (42 trees, 36 shrubs, 140 grass, 36 rocks). Q
 
 ## Not a contract yet
 
-Feature layers through dunes, salt, and islands are specified above. Do not add the next phase's contracts, and do not change an existing one, without a note in `docs/PROGRESS.md`.
+Feature layers through dunes, salt, and islands, and `sampleWeather`, are specified above. Do not add the next phase's contracts, and do not change an existing one, without a note in `docs/PROGRESS.md`.
 
 `ChunkMeshSource.buildChunk` may return a payload or a promise of one. Workers are constructed as `new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" })` so Vite bundles them. Do not use `SharedArrayBuffer` unless a later phase needs it. If it is added, COOP/COEP headers go in `vercel.json` at that point.
 

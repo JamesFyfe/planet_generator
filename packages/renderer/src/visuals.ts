@@ -1,10 +1,12 @@
 import type { Group } from "three";
 import { spinAngle, sunDirection } from "./lighting";
 import { createAtmosphereLayer } from "./layers/atmosphere";
+import { createAuroraLayer } from "./layers/aurora";
 import { createCloudLayer } from "./layers/clouds";
 import { createLightingLayer } from "./layers/lightingLayer";
 import { createStarLayer } from "./layers/stars";
 import type { ChunkAttachment, PlanetLayer, PlanetRenderState } from "./layers/types";
+import { createWeatherLayer } from "./layers/weather";
 import { createWaterLayer } from "./layers/water";
 import type { WaterLayer } from "./layers/water";
 
@@ -13,6 +15,8 @@ export interface PlanetVisualFrame {
   timeSeconds: number;
   cameraWorld: PlanetRenderState["cameraWorld"];
   camera: PlanetRenderState["camera"];
+  weather: PlanetRenderState["weather"];
+  cloudField: PlanetRenderState["cloudField"];
 }
 
 export interface PlanetVisuals {
@@ -39,6 +43,8 @@ export function createPlanetVisuals(parent: Group): PlanetVisuals {
     createLightingLayer(parent),
     createAtmosphereLayer(parent),
     createCloudLayer(parent),
+    createAuroraLayer(parent),
+    createWeatherLayer(parent),
   ];
   return {
     layers,

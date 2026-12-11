@@ -4,12 +4,15 @@ import {
   biomeDebugId,
   biomePaletteRgba,
   createPlanet,
+  magneticPole,
   materialPaletteRgba,
   queryGround,
   landBody,
+  sampleWeather,
   scatterQualityProfile,
   selectChunkPlan,
   terrainRelief,
+  weatherCloudField,
 } from "@planet/engine";
 import type { Planet, Vec3 } from "@planet/engine";
 import {
@@ -22,7 +25,7 @@ import type { ChunkMeshManager, PlanetVisuals } from "@planet/renderer";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Group, PerspectiveCamera } from "three";
+import { FogExp2, Group, PerspectiveCamera } from "three";
 import { ensureGlobalBake } from "./bakeClient";
 import { createPlanetChunkSource } from "./chunkSource";
 import { formatChunkStats } from "./chunkStats";
@@ -30,6 +33,7 @@ import {
   createExploreState,
   formatClock,
   formatExploreHud,
+  formatWeather,
   localSolarHours,
   spinAxis,
   stepExplore,
@@ -41,6 +45,14 @@ import { usePlanetStore } from "./store";
 import { terrainCacheKey } from "./terrainKey";
 
 const MESH_REBUILD_DELAY_MS = 80;
+
+/** Particles and ground tint fade out above the surface. Matches the weather layer. */
+function groundWeatherFade(altitude: number): number {
+  if (altitude <= 80) return 1;
+  if (altitude >= 2_880) return 0;
+  const t = (altitude - 80) / 2_800;
+  return 1 - t * t * (3 - 2 * t);
+}
 const LOOK_SPEED = 0.0022;
 const ORBIT_RADIUS_SCALE = 3.2;
 
@@ -64,7 +76,9 @@ export function PlanetScene({
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
   const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
   const root = useMemo(() => new Group(), []);
+  const fog = useMemo(() => new FogExp2(0x9aa7b0, 0), []);
   const explore = useRef(createExploreState());
   const frameRef = useRef<ExploreFrame | null>(null);
   const keysRef = useRef(new Set<string>());
@@ -389,6 +403,63 @@ export function PlanetScene({
             active.params.axialTilt,
             active.params.rotationPeriod,
             0.4,
+          ),
+        );
+      },
+      frameWeather: (kind: "rain" | "snow" | "dust" | "fog") => {
+        const active = planetRef.current;
+        if (!active) return;
+        // Lock the clock the search used, so a daylight pose does not advect the storm away.
+        usePlanetStore.getState().setParam("weatherFrozen", 1);
+        applyPose(
+          findFieldPose(
+            (dir) => {
+              const hit = active.sample(dir);
+              const weather = sampleWeather(active.params, dir, 0);
+              const rain = weather?.rain ?? 0;
+              const snow = weather?.snow ?? 0;
+              const dust = weather?.dust ?? 0;
+              const fogAmount = weather?.fog ?? 0;
+              const ground = hit.seaRelativeHeight;
+              // A view from 40 m covers the ground for a hundred meters. A narrow shelf reads as sky.
+              const reach = kind === "fog" ? 1_200 : 400;
+              const step = reach / active.params.radius;
+              let rough = 0;
+              for (const offset of [
+                [step, 0, 0],
+                [-step, 0, 0],
+                [0, 0, step],
+                [0, 0, -step],
+              ] as const) {
+                const neighbor = active.sample({
+                  x: dir.x + offset[0],
+                  y: dir.y + offset[1],
+                  z: dir.z + offset[2],
+                });
+                rough = Math.max(rough, Math.abs(neighbor.height - hit.height) / reach);
+              }
+              const flat = 1 / (1 + rough * rough * 12);
+              const value =
+                kind === "rain"
+                  ? (ground > 8 && ground < 2_500 ? 1 : 0) * rain
+                  : kind === "snow"
+                    ? (ground > -20 ? 1 : 0) * snow
+                    : kind === "dust"
+                      ? (ground > 40 ? 1 : 0) * dust * (1 - rain)
+                      : (ground > 2 ? 1 : 0) * fogAmount * (1 - rain * 0.65);
+              return {
+                height: hit.height,
+                score: flat * value,
+                glance: { x: dir.z, y: 0, z: -dir.x },
+              };
+            },
+            active.params.radius,
+            kind === "fog" ? 900 : 550,
+            active.params.axialTilt,
+            active.params.rotationPeriod,
+            kind === "fog" ? 0.62 : 0.4,
+            22,
+            44,
           ),
         );
       },
@@ -754,6 +825,55 @@ export function PlanetScene({
       active.params.rotationPeriod,
       timeRef.current,
     );
+    const radial = Math.hypot(cameraWorld.x, cameraWorld.y, cameraWorld.z) || 1;
+    const viewDir = {
+      x: cameraWorld.x / radial,
+      y: cameraWorld.y / radial,
+      z: cameraWorld.z / radial,
+    };
+    const sampled = sampleWeather(active.params, viewDir, timeRef.current);
+    const pole = magneticPole(active.params);
+    const weatherView = sampled
+      ? {
+          rain: sampled.rain,
+          snow: sampled.snow,
+          fog: sampled.fog,
+          haze: sampled.haze,
+          dust: sampled.dust,
+          storm: sampled.storm,
+          lightning: sampled.lightning,
+          aurora: sampled.aurora,
+          windSpeed: sampled.windSpeed,
+          windX: sampled.windX,
+          windY: sampled.windY,
+          windZ: sampled.windZ,
+          poleX: pole.x,
+          poleY: pole.y,
+          poleZ: pole.z,
+          altitude: frame.altitude,
+          upX: frame.up.x,
+          upY: frame.up.y,
+          upZ: frame.up.z,
+          biomeId: frame.biomeId,
+        }
+      : null;
+    const close = groundWeatherFade(frame.altitude);
+    if (!weatherView || close <= 0) {
+      scene.fog = null;
+    } else {
+      const dust = weatherView.dust;
+      const haze = weatherView.haze;
+      const mist = weatherView.fog;
+      const weight = dust + haze + mist + 0.001;
+      fog.color.setRGB(
+        (0.58 * mist + 0.62 * dust + 0.86 * haze) / weight,
+        (0.64 * mist + 0.48 * dust + 0.72 * haze) / weight,
+        (0.7 * mist + 0.3 * dust + 0.52 * haze) / weight,
+      );
+      // Thick enough that a few hundred meters disappear, thin enough that the ground under the camera stays readable.
+      fog.density = (mist * 0.0055 + dust * 0.007 + haze * 0.0035) * close;
+      scene.fog = fog.density > 0.0005 ? fog : null;
+    }
     if (hudRef.current) {
       hudRef.current.textContent = formatExploreHud({
         mode: frame.mode,
@@ -761,6 +881,7 @@ export function PlanetScene({
         speed: frame.speed,
         biome: biomeDebugId(frame.biomeId),
         timeOfDay: formatClock(localSolarHours(frame.up, sun, spinAxis(active.params.axialTilt))),
+        weather: formatWeather(sampled),
       });
     }
 
@@ -784,6 +905,8 @@ export function PlanetScene({
       timeSeconds: timeRef.current,
       cameraWorld,
       camera,
+      weather: weatherView,
+      cloudField: weatherCloudField(active.params),
     });
     const profile = scatterQualityProfile(qualityRef.current);
     const stats = manager.sync({
@@ -793,6 +916,8 @@ export function PlanetScene({
       cacheKey: terrainCacheKey(channelRef.current, active.params),
       planetRadius: radius,
       relief,
+      wetness: (sampled?.rain ?? 0) * close,
+      snowCover: (sampled?.snow ?? 0) * close,
       sunDirection: sun,
       atmosphereDensity: active.params.atmosphereDensity,
       surfaceDetail: active.params.surfaceDetail * profile.detailScale,

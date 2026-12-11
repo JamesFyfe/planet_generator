@@ -136,6 +136,10 @@ export const PLANET_PRESETS = [
       glacierExtent: 0,
       vegetationDensity: 0,
       rockDensity: 0.45,
+      weatherIntensity: 0,
+      stormFrequency: 0,
+      auroraStrength: 0,
+      magneticField: 0,
     }),
   },
   {

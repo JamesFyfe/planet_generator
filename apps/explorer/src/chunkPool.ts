@@ -10,6 +10,7 @@ import type {
 } from "@planet/engine";
 import type { ChunkMeshPayload, ChunkMeshSource } from "@planet/renderer";
 import type { ChunkWorkerApi } from "./chunk.worker";
+import { terrainCacheKey } from "./terrainKey";
 
 const DEFAULT_CACHE_SIZE = 1024;
 
@@ -171,7 +172,7 @@ function rejectJob(job: Job): void {
 }
 
 function cacheKeyOf(params: PlanetParams, channel: DebugChannelId): string {
-  return `${channel}:${JSON.stringify(params)}`;
+  return terrainCacheKey(channel, params);
 }
 
 function defaultConcurrency(): number {

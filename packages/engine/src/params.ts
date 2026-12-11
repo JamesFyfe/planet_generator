@@ -37,9 +37,12 @@ export interface ParamMeta {
  * shelf width, and archipelago density at 0 leave the height field unchanged.
  * Dune scale and shelf width are meters.
  * Version 11 adds hydrology. River density 0 removes the network.
- * Version 12 adds surface scatter. Densities scale how many instances a
- * fine chunk places. Scatter radius is meters. Detail strength and wind
- * sway are shader uniforms and do not move a vertex.
+ * Version 12 adds surface scatter and weather. Scatter densities scale how
+ * many instances a fine chunk places. Scatter radius is meters. Detail
+ * strength and wind sway are shader uniforms and do not move a vertex.
+ * Weather intensity, storm frequency, aurora, and the magnetic field do
+ * not change the climate bake. Cloud coverage and wind stay the existing
+ * cloud and climate sliders.
  */
 export const PLANET_PARAM_REGISTRY = [
   {
@@ -717,6 +720,51 @@ export const PLANET_PARAM_REGISTRY = [
     step: 0.01,
     group: "Scatter",
   },
+  {
+    key: "weatherIntensity",
+    label: "Intensity",
+    min: 0,
+    max: 2,
+    default: 1,
+    step: 0.01,
+    group: "Weather",
+  },
+  {
+    key: "stormFrequency",
+    label: "Storm frequency",
+    min: 0,
+    max: 2,
+    default: 0.65,
+    step: 0.01,
+    group: "Weather",
+  },
+  {
+    key: "auroraStrength",
+    label: "Aurora",
+    min: 0,
+    max: 2,
+    default: 0.8,
+    step: 0.01,
+    group: "Weather",
+  },
+  {
+    key: "magneticField",
+    label: "Magnetic field",
+    min: 0,
+    max: 2,
+    default: 1,
+    step: 0.01,
+    group: "Weather",
+  },
+  {
+    key: "weatherFrozen",
+    label: "Freeze",
+    min: 0,
+    max: 1,
+    default: 0,
+    step: 1,
+    group: "Weather",
+  },
 ] as const satisfies readonly ParamMeta[];
 
 export type PlanetParamKey = (typeof PLANET_PARAM_REGISTRY)[number]["key"];
@@ -747,6 +795,24 @@ export function defaultPlanetParams(): PlanetParams {
     values[param.key] = param.default;
   }
   return { version: PLANET_PARAMS_VERSION, ...values };
+}
+
+/**
+ * Sliders that do not change height, climate, or chunk colors.
+ * The climate cache and the chunk cache both skip them.
+ */
+export const WEATHER_VISUAL_PARAMS: readonly PlanetParamKey[] = [
+  "weatherIntensity",
+  "stormFrequency",
+  "auroraStrength",
+  "magneticField",
+  "weatherFrozen",
+];
+
+const WEATHER_VISUAL = new Set<string>(WEATHER_VISUAL_PARAMS);
+
+export function isWeatherVisualParam(key: string): boolean {
+  return WEATHER_VISUAL.has(key);
 }
 
 export function clampPlanetParam(key: PlanetParamKey, value: number): number {

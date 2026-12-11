@@ -1,5 +1,5 @@
 import type { Vec3 } from "../noise/domainWarp";
-import { PLANET_PARAM_REGISTRY, type PlanetParams } from "../params";
+import { PLANET_PARAM_REGISTRY, isWeatherVisualParam, type PlanetParams } from "../params";
 import { shoreWidthMeters } from "../shore";
 import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
@@ -325,6 +325,8 @@ function bilinearWind(wind: Float32Array, sample: BilinearSample): Vec3 {
 function paramsKey(params: PlanetParams): string {
   let key = String(params.version);
   for (const meta of PLANET_PARAM_REGISTRY) {
+    // Weather sliders read this bake. They must not rebuild it.
+    if (isWeatherVisualParam(meta.key)) continue;
     key += `\0${params[meta.key]}`;
   }
   return key;

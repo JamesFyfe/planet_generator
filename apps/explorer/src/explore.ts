@@ -151,12 +151,38 @@ export function formatClock(hours: number | null): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+export function formatWeather(
+  weather: {
+    rain: number;
+    snow: number;
+    dust: number;
+    fog: number;
+    storm: number;
+  } | null,
+): string {
+  if (!weather) return "none";
+  const storm = weather.storm > 0.45 ? "storm " : "";
+  if (weather.fog > 0.55 && weather.rain < 0.25 && weather.snow < 0.08 && weather.dust < 0.2) {
+    return `fog ${weather.fog.toFixed(2)}`;
+  }
+  if (weather.dust > 0.28 && weather.dust >= weather.rain && weather.dust >= weather.snow) {
+    return `${storm}dust ${weather.dust.toFixed(2)}`;
+  }
+  if (weather.snow > 0.04 && weather.snow >= weather.rain) {
+    return `${storm}snow ${weather.snow.toFixed(2)}`;
+  }
+  if (weather.rain > 0.04) return `${storm}rain ${weather.rain.toFixed(2)}`;
+  if (weather.fog > 0.22) return `fog ${weather.fog.toFixed(2)}`;
+  return "clear";
+}
+
 export function formatExploreHud(parts: {
   mode: string;
   altitude: number;
   speed: number;
   biome: string;
   timeOfDay: string;
+  weather: string;
 }): string {
   return [
     `mode ${parts.mode}`,
@@ -164,6 +190,7 @@ export function formatExploreHud(parts: {
     `speed ${formatSpeed(parts.speed)}`,
     `biome ${parts.biome}`,
     `time ${parts.timeOfDay}`,
+    `weather ${parts.weather}`,
   ].join("\n");
 }
 
