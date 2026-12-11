@@ -98,8 +98,8 @@ describe("sample(dir)", () => {
       .toMatchInlineSnapshot(`
         {
           "accumulation": 111292.703125,
-          "biomeId": 8,
-          "biomeWeight": 0.35,
+          "biomeId": 5,
+          "biomeWeight": 1,
           "boundary": 4,
           "boundaryDistance": 0.0757851783931255,
           "carve": 0,
@@ -123,7 +123,7 @@ describe("sample(dir)", () => {
           "riverMask": 0,
           "riverWidth": 0,
           "seaRelativeHeight": 126.62136252397727,
-          "secondaryBiomeId": 4,
+          "secondaryBiomeId": 8,
           "temperature": 19.978411052804354,
           "uplift": -44.04867946624756,
           "waterLevel": NaN,

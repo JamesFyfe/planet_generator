@@ -206,3 +206,152 @@ export function findFieldPose(
     timeSeconds: daytime,
   };
 }
+
+interface CoverSample {
+  height: number;
+  seaRelativeHeight: number;
+  biomeId: number;
+}
+
+/** Temperate/grass, boreal clearing, tundra edge, savanna mosaic. */
+const COVER_PAIRS = new Set(["2:3", "3:5", "4:5", "5:6"]);
+const MOSAIC_BIOMES = new Set([2, 3, 4, 5, 6]);
+
+function coverKey(a: number, b: number): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+function coverPreference(key: string): number {
+  if (key === "4:5") return 4;
+  if (key === "3:5" || key === "2:3") return 3;
+  if (key === "5:6") return 2;
+  return 0;
+}
+
+export interface BiomePairPose extends ShotPose {
+  biomeId: number;
+  otherBiomeId: number;
+}
+
+function offsetDirection(theta: number, phi: number, east: number, north: number): Vec3 {
+  return spherical(1, theta + east, Math.min(Math.PI - POLE, Math.max(POLE, phi + north)));
+}
+
+/**
+ * A couple of kilometers up, looking down across two inland covers.
+ * The grid is fixed, so the same planet frames the same patch.
+ */
+export function findBiomePairPose(
+  sample: (dir: Vec3) => CoverSample,
+  radius: number,
+  tiltDegrees = 23.4,
+  periodHours = 24,
+): BiomePairPose | null {
+  const rows = 36;
+  const cols = 72;
+  const near = 1_400 / Math.max(radius, 1);
+  let best: {
+    dir: Vec3;
+    score: number;
+    height: number;
+    glance: Vec3;
+    biomeId: number;
+    otherBiomeId: number;
+  } | null = null;
+  for (let j = 2; j < rows - 2; j++) {
+    const phi = (j / rows) * Math.PI;
+    for (let i = 0; i < cols; i++) {
+      const theta = (i / cols) * Math.PI * 2;
+      const dir = spherical(1, theta, phi);
+      const here = sample(dir);
+      if (here.seaRelativeHeight < 160 || here.seaRelativeHeight > 1_100) continue;
+      if (!MOSAIC_BIOMES.has(here.biomeId)) continue;
+      const far = 4_500 / Math.max(radius, 1);
+      let inland = true;
+      for (let k = 0; k < 8; k++) {
+        const angle = (k / 8) * Math.PI * 2;
+        const hit = sample(
+          offsetDirection(theta, phi, Math.cos(angle) * far, Math.sin(angle) * far),
+        );
+        if (hit.seaRelativeHeight < 80) {
+          inland = false;
+          break;
+        }
+      }
+      if (!inland) continue;
+      const counts = new Map<number, { count: number; dir: Vec3 }>();
+      let rough = 0;
+      for (let k = 0; k < 12; k++) {
+        const angle = (k / 12) * Math.PI * 2;
+        const neighbor = offsetDirection(
+          theta,
+          phi,
+          Math.cos(angle) * near,
+          Math.sin(angle) * near,
+        );
+        const hit = sample(neighbor);
+        rough = Math.max(rough, Math.abs(hit.seaRelativeHeight - here.seaRelativeHeight));
+        if (hit.seaRelativeHeight < 120) {
+          inland = false;
+          break;
+        }
+        const entry = counts.get(hit.biomeId) ?? { count: 0, dir: neighbor };
+        entry.count += 1;
+        counts.set(hit.biomeId, entry);
+      }
+      if (!inland || rough > 380) continue;
+      let otherId = -1;
+      let otherCount = 0;
+      let glance: Vec3 | null = null;
+      let pair = "";
+      let rank = -1;
+      for (const [id, entry] of counts) {
+        if (id === here.biomeId) continue;
+        const key = coverKey(here.biomeId, id);
+        if (!COVER_PAIRS.has(key) || entry.count < 3) continue;
+        const next = coverPreference(key) * 100 + entry.count;
+        if (next <= rank) continue;
+        rank = next;
+        otherId = id;
+        otherCount = entry.count;
+        glance = entry.dir;
+        pair = key;
+      }
+      const same = counts.get(here.biomeId)?.count ?? 0;
+      if (!glance || otherId < 0 || same < 3) continue;
+      const score = coverPreference(pair) * 30 + Math.min(same, otherCount) * 2 - rough / 400;
+      if (!best || score > best.score) {
+        best = {
+          dir,
+          score,
+          height: here.height,
+          glance,
+          biomeId: here.biomeId,
+          otherBiomeId: otherId,
+        };
+      }
+    }
+  }
+  if (!best) return null;
+  let daytime = periodHours * 3600 * 0.3;
+  let bestElev = -2;
+  const period = periodHours * 3600;
+  for (let stepIndex = 0; stepIndex < 24; stepIndex++) {
+    const time = (stepIndex / 24) * period;
+    const sun = sunDirection(tiltDegrees, periodHours, time);
+    const elev = best.dir.x * sun.x + best.dir.y * sun.y + best.dir.z * sun.z;
+    if (elev > bestElev) {
+      bestElev = elev;
+      daytime = time;
+    }
+  }
+  return {
+    ...orbitAngles(best.dir),
+    distance: radius + best.height + 1_800,
+    glance: tangentToward(best.dir, best.glance),
+    pitch: 0.22,
+    timeSeconds: daytime,
+    biomeId: best.biomeId,
+    otherBiomeId: best.otherBiomeId,
+  };
+}

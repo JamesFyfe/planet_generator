@@ -746,7 +746,7 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Aurora",
     min: 0,
     max: 2,
-    default: 0.0,
+    default: 0.8,
     step: 0.01,
     group: "Weather",
   },
