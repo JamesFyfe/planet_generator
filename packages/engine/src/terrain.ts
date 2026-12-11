@@ -3,6 +3,7 @@ import type { Vec3 } from "./noise/domainWarp";
 import { fbm, ridgedMultifractal } from "./noise/fractal";
 import { normalizeSeed } from "./prng";
 import type { PlanetParams } from "./params";
+import { reliefScale } from "./relief";
 import { clamp, normalize, smoothstep } from "./vec3";
 
 /**
@@ -123,7 +124,7 @@ export function terrainHeight(params: PlanetParams, unitDir: Vec3): number {
 
   const shaped =
     shelf * continentWeight + mountain * mountainWeight + hill * hillWeight + detail * detailWeight;
-  return clamp(shaped / span, -1, 1) * params.amplitude;
+  return clamp(shaped / span, -1, 1) * params.amplitude * reliefScale(params.radius);
 }
 
 /**

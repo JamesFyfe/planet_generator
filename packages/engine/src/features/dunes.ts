@@ -9,6 +9,7 @@ import { fbm, ridgedMultifractal } from "../noise/fractal";
 import { simplex3 } from "../noise/simplex";
 import type { PlanetParams } from "../params";
 import { normalizeSeed } from "../prng";
+import { effectiveSeaLevel, reliefScale } from "../relief";
 import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
 import { add, clamp, cross, normalize, scale, smoothstep } from "../vec3";
@@ -312,11 +313,14 @@ function slopeAt(params: PlanetParams, direction: Vec3): number {
  * so the sand gate has to rebuild the shelf itself.
  */
 function shelfHeight(params: PlanetParams, direction: Vec3): number {
-  return getGlobalBake(params).sample(direction).height + terrainHeight(params, direction);
+  return (
+    getGlobalBake(params).sample(direction).height * reliefScale(params.radius) +
+    terrainHeight(params, direction)
+  );
 }
 
 function coverAt(params: PlanetParams, direction: Vec3, height: number): number {
-  const seaRelative = height - params.seaLevel;
+  const seaRelative = height - effectiveSeaLevel(params);
   const climate = sampleClimate(params, direction, seaRelative);
   return duneCoverage(climate, seaRelative, slopeAt(params, direction));
 }

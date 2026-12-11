@@ -40,6 +40,7 @@ function field(options: {
   material?: number;
   seed?: number;
   face?: number;
+  lod?: number;
   x?: number;
   y?: number;
 }): ScatterField {
@@ -78,7 +79,7 @@ function field(options: {
   return {
     request: {
       face: (options.face ?? 0) as CubeFaceIndex,
-      lod: 12,
+      lod: options.lod ?? 8,
       x: options.x ?? 3,
       y: options.y ?? 4,
     },
@@ -94,6 +95,25 @@ function field(options: {
     glacier,
     waterLevel,
   };
+}
+
+function plantId(
+  placed: {
+    kind: Uint8Array;
+    family: Uint8Array;
+    variant: Uint8Array;
+    yaw: Float32Array;
+    scale: Float32Array;
+  },
+  index: number,
+): string {
+  return [
+    placed.kind[index],
+    placed.family[index],
+    placed.variant[index],
+    placed.yaw[index],
+    placed.scale[index],
+  ].join(":");
 }
 
 function countKind(kind: Uint8Array, id: number): number {
@@ -205,49 +225,104 @@ describe("surface scatter", () => {
     expect(countKind(grass.kind, SCATTER_KIND_GRASS)).toBeGreaterThan(0);
     expect(countKind(desert.kind, SCATTER_KIND_TREE)).toBe(0);
     expect(countKind(desert.kind, SCATTER_KIND_SHRUB)).toBeGreaterThan(0);
+    expect(countKind(desert.kind, SCATTER_KIND_SHRUB)).toBeLessThan(
+      countKind(forest.kind, SCATTER_KIND_TREE) / 2,
+    );
+    expect(countKind(grass.kind, SCATTER_KIND_GRASS)).toBeLessThan(
+      countKind(forest.kind, SCATTER_KIND_TREE),
+    );
+    expect(countKind(forest.kind, SCATTER_KIND_ROCK)).toBeGreaterThan(
+      countKind(grass.kind, SCATTER_KIND_TREE),
+    );
     expect(countKind(tundra.kind, SCATTER_KIND_TREE)).toBeLessThan(
       countKind(forest.kind, SCATTER_KIND_TREE),
     );
     expect(countKind(tundra.kind, SCATTER_KIND_SHRUB)).toBeGreaterThan(0);
   });
 
-  it("keeps spacing when a chunk is smaller than the spacing", () => {
-    const planet = params({ vegetationDensity: 1, rockDensity: 1 });
-    let trees = 0;
-    const chunks = 400;
-    for (let x = 0; x < chunks; x += 1) {
-      const placed = scatterFromChunk(
-        field({
-          step: 0.05,
-          biome: biomeIndex("temperate_forest"),
-          moisture: 0.8,
-          x,
-          y: 3,
-        }),
-        planet,
-      );
-      trees += countKind(placed.kind, SCATTER_KIND_TREE);
-      expect(countKind(placed.kind, SCATTER_KIND_TREE)).toBeLessThanOrEqual(1);
+  it("keeps the same plants when a chunk splits", () => {
+    const planet = params({ seed: 4, vegetationDensity: 1.2, rockDensity: 1 });
+    const parent = field({
+      lod: 10,
+      x: 6,
+      y: 9,
+      biome: biomeIndex("temperate_forest"),
+      moisture: 0.75,
+    });
+    const placed = scatterFromChunk(parent, planet);
+    expect(placed.count).toBeGreaterThan(0);
+    const childIds: string[] = [];
+    for (const dx of [0, 1]) {
+      for (const dy of [0, 1]) {
+        const child = scatterFromChunk(
+          field({
+            lod: 11,
+            x: 12 + dx,
+            y: 18 + dy,
+            biome: biomeIndex("temperate_forest"),
+            moisture: 0.75,
+          }),
+          planet,
+        );
+        for (let index = 0; index < child.count; index += 1) childIds.push(plantId(child, index));
+      }
     }
-    const edge = 32 * 0.05;
-    const expected = chunks * (edge / 4.5) ** 2;
-    expect(trees).toBeGreaterThan(0);
-    expect(trees).toBeLessThan(chunks / 2);
-    expect(trees).toBeLessThan(expected * 3);
+    const parentIds = Array.from({ length: placed.count }, (_, index) => plantId(placed, index));
+    expect(childIds.slice().sort()).toEqual(parentIds.slice().sort());
+  });
+
+  it("stays under the safety cap on the coarsest instanced tile", () => {
+    const planet = params({ vegetationDensity: 2, rockDensity: 2 });
+    const lush = scatterFromChunk(
+      field({
+        lod: 8,
+        biome: biomeIndex("tropical_rainforest"),
+        moisture: 0.95,
+        slope: 0.2,
+        sea: 900,
+      }),
+      planet,
+    );
+    const rocks = scatterFromChunk(
+      field({
+        lod: 8,
+        x: 20,
+        y: 20,
+        biome: biomeIndex("bare_rock"),
+        moisture: 0.1,
+        slope: 0.5,
+        sea: 1_200,
+      }),
+      planet,
+    );
+    expect(lush.count).toBeGreaterThan(0);
+    expect(lush.count).toBeLessThan(SCATTER_CHUNK_BUDGET);
+    expect(rocks.count).toBeLessThan(SCATTER_CHUNK_BUDGET);
+    for (let kind = 0; kind < SCATTER_KIND_BUDGET.length; kind += 1) {
+      expect(countKind(lush.kind, kind)).toBeLessThan(SCATTER_KIND_BUDGET[kind] ?? 0);
+      expect(countKind(rocks.kind, kind)).toBeLessThan(SCATTER_KIND_BUDGET[kind] ?? 0);
+    }
   });
 
   it("accepts only a fine grid step", () => {
     const planet = defaultPlanetParams();
     expect(chunkAcceptsScatter(planet, { face: 0, lod: 0, x: 0, y: 0 })).toBe(false);
-    let fine = { face: 0 as const, lod: 1, x: 0, y: 0 };
-    for (let lod = 1; lod <= 16; lod += 1) {
-      const request = { face: 0 as const, lod, x: 0, y: 0 };
-      if (chunkGridStepMeters(planet, request) <= SCATTER_MAX_GRID_STEP) {
-        fine = request;
-        break;
+    let maxFine = 0;
+    let minCoarse = Number.POSITIVE_INFINITY;
+    for (const face of [0, 1, 2, 3, 4, 5] as const) {
+      for (const x of [0, 40, 200]) {
+        for (const y of [0, 90, 255]) {
+          const fine = { face, lod: 8 as const, x, y };
+          const coarse = { face, lod: 7 as const, x: Math.floor(x / 2), y: Math.floor(y / 2) };
+          maxFine = Math.max(maxFine, chunkGridStepMeters(planet, fine));
+          minCoarse = Math.min(minCoarse, chunkGridStepMeters(planet, coarse));
+        }
       }
     }
-    expect(chunkAcceptsScatter(planet, fine)).toBe(true);
+    expect(maxFine).toBeLessThanOrEqual(SCATTER_MAX_GRID_STEP);
+    expect(minCoarse).toBeGreaterThan(SCATTER_MAX_GRID_STEP);
+    expect(chunkAcceptsScatter(planet, { face: 0, lod: 8, x: 0, y: 0 })).toBe(true);
+    expect(chunkAcceptsScatter(planet, { face: 0, lod: 7, x: 0, y: 0 })).toBe(false);
   });
 
   it("matches a real chunk when sampled twice", () => {
@@ -288,5 +363,25 @@ describe("surface scatter", () => {
     expect(keepScatterInstance(255, low.budgetScale, SCATTER_KIND_TREE, low.grass)).toBe(false);
     expect(keepScatterInstance(0, low.budgetScale, SCATTER_KIND_GRASS, low.grass)).toBe(false);
     expect(keepScatterInstance(0, high.budgetScale, SCATTER_KIND_GRASS, high.grass)).toBe(true);
+  });
+
+  it("keeps plant colors bright enough to tint a textured model", () => {
+    const placed = scatterFromChunk(field({}), params());
+    expect(placed.count).toBeGreaterThan(0);
+    let plants = 0;
+    for (let index = 0; index < placed.count; index += 1) {
+      const red = placed.color[index * 3] ?? 0;
+      const green = placed.color[index * 3 + 1] ?? 0;
+      const blue = placed.color[index * 3 + 2] ?? 0;
+      if ((placed.kind[index] ?? 0) === SCATTER_KIND_ROCK) {
+        expect(red).toBeGreaterThan(40);
+        continue;
+      }
+      plants += 1;
+      expect(red).toBeGreaterThan(200);
+      expect(green).toBeGreaterThan(200);
+      expect(blue).toBeGreaterThan(200);
+    }
+    expect(plants).toBeGreaterThan(0);
   });
 });

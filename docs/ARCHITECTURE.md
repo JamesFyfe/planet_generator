@@ -16,7 +16,7 @@ docs                ARCHITECTURE.md (this file) and PROGRESS.md (handoff notes).
 ## Dependency rules
 
 - `engine` must not import `renderer`, `apps`, React, three.js, or DOM APIs. It must run in Node and in Web Workers. ESLint enforces the import ban, and bans `Math.random` and `Date.now` inside `packages/engine`.
-- `renderer` must not import React or the explorer. It may import engine types only. `createPlanetMesh` and `createChunkMeshManager` upload buffers; they do not sample the planet.
+- `renderer` must not import React or the explorer. It may import engine types, plus `effectiveSeaLevel` so the ocean and the atmosphere sit on the scaled waterline. `createPlanetMesh` and `createChunkMeshManager` upload buffers; they do not sample the planet.
 - `explorer` may import both packages. It owns UI state (zustand) and the leva panel. It calls `createPlanet` and `selectChunks`, and asks a worker pool for chunk meshes. The pool calls `planet.buildChunk` off the main thread and hands the typed arrays to the renderer.
 
 ## Determinism
@@ -30,7 +30,9 @@ Engine output is a pure function of `(params, seed, input)`.
 
 ## Units
 
-Meters. Do not hardcode planet radius, sea level, or any other value that has a parameter. The radius slider is the build plan's range: 5 km to 500 km, default 50 km, stored as meters (`5000`, `500000`, `50000`).
+Meters. Do not hardcode planet radius, sea level, or any other value that has a parameter. The radius slider is 5 km to 50 km, default 50 km, stored as meters (`5000`, `50000`). The build plan's 500 km ceiling is deferred so relief can be tuned at these sizes.
+
+Shelf, ocean basin, the relief slider, sea level, and river carving are meters on a 50 km planet. `reliefScale` is `radius / 50 km`. The tectonic cubemap stays in those reference meters so a radius change does not rebake it; the surface, climate, and hydrology scale on read. Feature stamps that are off by default keep their own meter sliders, and those cuts scale with radius where the stamp stores a depth.
 
 `sample` height is meters of radial displacement from `params.radius`. Amplitude is applied once inside `sample`. The mesh adds that height to the radius; it does not multiply by amplitude again.
 
@@ -42,28 +44,28 @@ Meters. Do not hardcode planet radius, sea level, or any other value that has a 
 
 The leva panel is generated from the registry (`controlsFromRegistry`), one folder per `group`. Do not hand-write a slider for a registered parameter. The debug-view dropdown, the preset menu, and the JSON buttons are not planet parameters.
 
-| key               | group      | range                         | default |
-| ----------------- | ---------- | ----------------------------- | ------- |
-| seed              | World      | 0 – 1_000_000, step 1         | 1       |
-| radius            | World      | 5_000 – 500_000 m, step 1_000 | 50_000  |
-| continentScale    | Continents | 0.4 – 6, step 0.1             | 1.4     |
-| continentOctaves  | Continents | 1 – 6, step 1                 | 4       |
-| continentStrength | Continents | 0 – 1, step 0.01              | 0.55    |
-| coastBias         | Continents | -0.5 – 0.5, step 0.01         | 0.08    |
-| mountainScale     | Mountains  | 1 – 12, step 0.1              | 3.5     |
-| mountainOctaves   | Mountains  | 1 – 8, step 1                 | 5       |
-| mountainStrength  | Mountains  | 0 – 1, step 0.01              | 0.4     |
-| mountainLandBias  | Mountains  | 0 – 1, step 0.01              | 0.9     |
-| hillScale         | Hills      | 2 – 20, step 0.1              | 8       |
-| hillOctaves       | Hills      | 1 – 6, step 1                 | 3       |
-| hillStrength      | Hills      | 0 – 1, step 0.01              | 0.16    |
-| detailScale       | Detail     | 6 – 40, step 0.5              | 18      |
-| detailOctaves     | Detail     | 1 – 4, step 1                 | 2       |
-| detailStrength    | Detail     | 0 – 1, step 0.01              | 0.05    |
-| warpStrength      | Warp       | 0 – 0.75, step 0.01           | 0.18    |
-| warpScale         | Warp       | 0.4 – 6, step 0.1             | 1.1     |
-| amplitude         | Surface    | 0 – 20_000 m, step 100        | 4_000   |
-| seaLevel          | Surface    | -10_000 – 10_000 m, step 100  | 0       |
+| key               | group      | range                        | default |
+| ----------------- | ---------- | ---------------------------- | ------- |
+| seed              | World      | 0 – 1_000_000, step 1        | 1       |
+| radius            | World      | 5_000 – 50_000 m, step 1_000 | 50_000  |
+| continentScale    | Continents | 0.4 – 6, step 0.1            | 1.4     |
+| continentOctaves  | Continents | 1 – 6, step 1                | 4       |
+| continentStrength | Continents | 0 – 1, step 0.01             | 0.55    |
+| coastBias         | Continents | -0.5 – 0.5, step 0.01        | 0.08    |
+| mountainScale     | Mountains  | 1 – 12, step 0.1             | 3.5     |
+| mountainOctaves   | Mountains  | 1 – 8, step 1                | 5       |
+| mountainStrength  | Mountains  | 0 – 1, step 0.01             | 0.4     |
+| mountainLandBias  | Mountains  | 0 – 1, step 0.01             | 0.9     |
+| hillScale         | Hills      | 2 – 20, step 0.1             | 8       |
+| hillOctaves       | Hills      | 1 – 6, step 1                | 3       |
+| hillStrength      | Hills      | 0 – 1, step 0.01             | 0.16    |
+| detailScale       | Detail     | 6 – 40, step 0.5             | 18      |
+| detailOctaves     | Detail     | 1 – 4, step 1                | 2       |
+| detailStrength    | Detail     | 0 – 1, step 0.01             | 0.05    |
+| warpStrength      | Warp       | 0 – 0.75, step 0.01          | 0.18    |
+| warpScale         | Warp       | 0.4 – 6, step 0.1            | 1.1     |
+| amplitude         | Surface    | 0 – 20_000 m, step 100       | 1_200   |
+| seaLevel          | Surface    | -10_000 – 10_000 m, step 100 | 0       |
 
 Layer scales are frequencies on the unit sphere. Octave counts are rounded to integers before sampling. Strengths are weights: the signed shelf, the ridged mountains, the hills, and the detail are divided by the sum of the strengths and then multiplied by `amplitude`, so that detail stays about [-amplitude, amplitude]. The sampled height adds the tectonic shelf on top of that detail, so the full relief is the shelf, the boundary belts, and the detail. `coastBias` still slides the detail mask. `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
 
@@ -112,13 +114,13 @@ River density 0 removes the network. It is the accumulation threshold: density 1
 | carvingStrength   | Hydrology | 0 – 2_000 m, step 10         | 220        |
 | glacierExtent     | Hydrology | 0 – 2, step 0.05             | 1          |
 
-Vegetation density and rock density scale how many instances a fine chunk places. Density 0 places none of that kind. Scatter radius is meters around the camera; the renderer fades instances out before that edge. Detail strength is the close-range normal and albedo, not the height-field `detailStrength`. Wind sway is the shader bend. A quality preset (low, medium, high) is an explorer setting, not a planet parameter: it scales the radius, the fraction of instances drawn, the LOD distances, and the detail strength. Low omits grass.
+Vegetation density and rock density scale how many instances a chunk places. Density 0 places none of that kind. Scatter radius is meters around the camera; the renderer fades instances out before that edge. Detail strength is the close-range normal and albedo, not the height-field `detailStrength`. Wind sway is the shader bend. A quality preset (low, medium, high) is an explorer setting, not a planet parameter: it scales the radius, the fraction of instances drawn, the LOD distances, and the detail strength. Low omits grass.
 
 | key               | group   | range            | default |
 | ----------------- | ------- | ---------------- | ------- |
 | vegetationDensity | Scatter | 0 – 2, step 0.01 | 1       |
-| scatterRadius     | Scatter | 80 – 4_000 m     | 560     |
-| rockDensity       | Scatter | 0 – 2, step 0.01 | 0.7     |
+| scatterRadius     | Scatter | 80 – 4_000 m     | 1_600   |
+| rockDensity       | Scatter | 0 – 2, step 0.01 | 1.15    |
 | surfaceDetail     | Scatter | 0 – 1, step 0.01 | 0.75    |
 | windSway          | Scatter | 0 – 2, step 0.01 | 0.85    |
 
@@ -303,7 +305,7 @@ Temperature gates the type. At or below 0°C the rain amount is 0. At or above 2
 
 Storm cells are low-frequency noise advected by the prevailing wind at `STORM_DRIFT_PER_SECOND`. The cloud shell samples a cached equirectangular field of mean cover, moisture, and rainfall (`weatherCloudField`) and drifts its own storm noise with the same wind belts, so wet latitudes stay cloudy and dry horse latitudes stay clear. Aurora sits near a seeded magnetic pole when the atmosphere and `magneticField` are both above zero. The renderer fades it on the day side.
 
-The explorer samples weather once per frame at the camera and passes it to the renderer. Rain, snow, and dust are camera-space particles. Fog is exponential and fades with altitude. The terrain shader darkens for rain and tints for snow. A few grass tufts on vegetated biomes sway with the wind. Lightning is a short deterministic flash. None of this runs for an airless body.
+The explorer samples weather once per frame at the camera and passes it to the renderer. Rain, snow, and dust are camera-space particles. Fog is exponential and fades with altitude. The terrain shader darkens for rain and tints for snow. Lightning is a short deterministic flash. None of this runs for an airless body.
 
 ## Exploration
 
@@ -319,13 +321,13 @@ The HUD shows mode (`orbit`, `fly`, `walk`, `wade`, `swim`), altitude above the 
 
 ## Surface scatter
 
-Instances are a pure function of the chunk and the scatter parameters. `scatterFromChunk` hashes `(seed, face, lod, x, y, cell, kind)`. It does not read the camera. A chunk whose grid step is coarser than 28 m returns an empty list: that is an orbit patch. The worker fills the buffers while it builds the chunk and transfers them with the mesh. The renderer keeps those buffers and submits instances only inside `scatterRadius` (scaled by the quality preset). Cards fade to nothing before that edge, and a newly loaded chunk scales in over about half a second, so walking onto the next tile does not pop.
+Instances are a pure function of the chunk and the scatter parameters. `scatterFromChunk` hashes `(seed, face, cellU, cellV, kind)` on a fixed lattice of the cube face, so a parent chunk and the child that contains a plant carry the same yaw, scale, and kind. It does not read the camera. A chunk whose grid step is coarser than 13 m returns an empty list. On the default planet that is LOD 7 and coarser, which splits outside the scatter draw distance. The terrain shader then darkens forest, grassland, wetland, savanna, and tundra, both on those coarse meshes and on any ground past the draw radius, so the canopy is a color until the instances are on screen. The worker fills the buffers while it builds the chunk and transfers them with the mesh. The renderer keeps those buffers and submits instances only inside `scatterRadius` (scaled by the quality preset). Three LODs overlap. Near the camera the instance is the authored mesh. Through the middle distance it is a crossed card. At the far distance it is one camera-facing billboard. Tree cards fade out by about a kilometer, and grass cards stop a few hundred meters out. Past that, the ground color carries the canopy. Instances are not scaled up from zero when a chunk arrives. A finer LOD does not add a new set.
 
-Each candidate is rejected when any corner is under sea level, in a lake, on a glacier, or under inland water, and when the slope is past that kind's limit. Rivers suppress trees and rocks and leave grass on the bank. Biome, moisture, and altitude pick the mix: temperate forest is broadleaf, boreal is conifer, savanna is a flat crown, desert is scrub and rock, tundra is a low cushion and rock, grassland is grass. Two mesh variants per family, then a simpler mesh, then a camera-facing card. The bands overlap. Wind bends the crown in the shader from `windSway` and a render clock, not from `timeSeconds`.
+Each candidate is rejected when any corner is under sea level, in a lake, on a glacier, or under inland water, and when the slope is past that kind's limit. Rivers suppress trees and rocks and leave grass on the bank. Biome, moisture, and altitude pick the mix: temperate forest is broadleaf, boreal is conifer, savanna is palm, desert is cactus, tundra is a low plant, grassland is grass. Two CC0 models per family (Quaternius Ultimate Nature). Their albedo is the glTF material color, written into vertices. The instance color is only a brightness for plants, and the ground tint for rocks, so it does not multiply the model down to black. The mid and far LODs share one baked albedo of that mesh; the GPU mip chain is the texture LOD. Wind bends the crown in the shader from `windSway` and a render clock, not from `timeSeconds`.
 
 Close to the camera the terrain shader adds a triplanar detail height. Frequency follows the biome and the material (sand, salt, ice, rock, grass). It fades out by about 155 m so an orbit view does not alias. `surfaceDetail` is that fade's strength.
 
-The per-chunk cap is 254 instances (42 trees, 36 shrubs, 140 grass, 36 rocks). Quality keeps a rank prefix of that list. Scatter radius, detail strength, and wind sway are omitted from the terrain cache key. Vegetation density and rock density stay in it, because they change the transferred buffers.
+A safety cap (14,000 instances, with per-kind limits above a density-2 tile) stops a runaway chunk. Density itself is the world-cell hash, not that cap. Quality keeps a rank prefix of the list. Scatter radius, detail strength, and wind sway are omitted from the terrain cache key. Vegetation density and rock density stay in it, because they change the transferred buffers.
 
 ## Not a contract yet
 

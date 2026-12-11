@@ -4,6 +4,7 @@ import {
   biomeDebugId,
   biomePaletteRgba,
   createPlanet,
+  effectiveSeaLevel,
   magneticPole,
   materialPaletteRgba,
   queryGround,
@@ -133,7 +134,7 @@ export function PlanetScene({
   useEffect(() => {
     const visuals = createPlanetVisuals(root);
     visualsRef.current = visuals;
-    const scatter = createScatterLayer(root);
+    const scatter = createScatterLayer(root, gl);
     scatterRef.current = scatter;
     const manager = createChunkMeshManager(root, source, {
       attachments: [visuals.waterAttachment],
@@ -152,7 +153,7 @@ export function PlanetScene({
       if (visualsRef.current === visuals) visualsRef.current = null;
       if (scatterRef.current === scatter) scatterRef.current = null;
     };
-  }, [root, source]);
+  }, [root, source, gl]);
 
   useEffect(() => {
     return () => source.dispose();
@@ -621,7 +622,7 @@ export function PlanetScene({
         let fallback: { direction: Vec3; slope: number } | null = null;
         const rows = 28;
         const cols = 56;
-        const sea = planet.params.seaLevel;
+        const sea = effectiveSeaLevel(planet.params);
         for (let row = 2; row < rows - 1; row += 1) {
           const phi = (row / rows) * Math.PI;
           for (let col = 0; col < cols; col += 1) {
@@ -717,7 +718,7 @@ export function PlanetScene({
             if (hit.biomeId === here.biomeId) score += 3;
             if (hit.waterDepth < 0.25) score += 2;
             if (hit.slope < 0.55) score += 1;
-            if (hit.terrainHeight - planet.params.seaLevel > 30) score += 2;
+            if (hit.terrainHeight - effectiveSeaLevel(planet.params) > 30) score += 2;
           }
           return { heading, score };
         };
@@ -812,7 +813,7 @@ export function PlanetScene({
       frame.mode === "orbit" && frame.altitude > 80
         ? Math.max(0.2, Math.min(clearance * 0.1, 2_000))
         : 0.12;
-    const shell = radius + active.params.seaLevel + active.params.atmosphereThickness;
+    const shell = radius + effectiveSeaLevel(active.params) + active.params.atmosphereThickness;
     const distance = Math.hypot(cameraWorld.x, cameraWorld.y, cameraWorld.z);
     const relief = terrainRelief(active.params);
     camera.near = near;
@@ -921,6 +922,8 @@ export function PlanetScene({
       sunDirection: sun,
       atmosphereDensity: active.params.atmosphereDensity,
       surfaceDetail: active.params.surfaceDetail * profile.detailScale,
+      scatterRadius: active.params.scatterRadius * profile.radiusScale,
+      canopyStrength: active.params.vegetationDensity > 0 ? 1 : 0,
     });
     const scatterStats = scatterRef.current?.update({
       cameraWorld,

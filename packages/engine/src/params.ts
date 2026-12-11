@@ -13,8 +13,10 @@ export interface ParamMeta {
 /**
  * Slider metadata is the only source for planet parameters. The explorer
  * builds its panel from this list; do not add a parallel set of controls.
- * Radius, relief, and sea level are meters. 50 km is the default radius,
- * with the plan's 5 km–500 km range. Octave counts stay under the fBm cap of 16.
+ * Radius, relief, and sea level are meters. 50 km is the default radius.
+ * The slider is 5 km–50 km for now, so relief can be tuned at these sizes.
+ * Shelf, basin, relief, and sea level are meters at 50 km and scale with
+ * radius. Octave counts stay under the fBm cap of 16.
  *
  * Version 3 replaces the single noise layer (`noiseScale`, `octaves`) with
  * one scale, octave count, and strength per terrain layer.
@@ -38,7 +40,8 @@ export interface ParamMeta {
  * Dune scale and shelf width are meters.
  * Version 11 adds hydrology. River density 0 removes the network.
  * Version 12 adds surface scatter and weather. Scatter densities scale how
- * many instances a fine chunk places. Scatter radius is meters. Detail
+ * many instances a chunk places. The same world cell keeps its plant when a
+ * chunk splits. Scatter radius is meters. Detail
  * strength and wind sway are shader uniforms and do not move a vertex.
  * Weather intensity, storm frequency, aurora, and the magnetic field do
  * not change the climate bake. Cloud coverage and wind stay the existing
@@ -58,7 +61,7 @@ export const PLANET_PARAM_REGISTRY = [
     key: "radius",
     label: "Radius (m)",
     min: 5_000,
-    max: 500_000,
+    max: 50_000,
     step: 1_000,
     default: 50_000,
     group: "World",
@@ -213,7 +216,7 @@ export const PLANET_PARAM_REGISTRY = [
     min: 0,
     max: 20_000,
     step: 100,
-    default: 4_000,
+    default: 1_200,
     group: "Surface",
   },
   {
@@ -689,7 +692,7 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Scatter radius (m)",
     min: 80,
     max: 4_000,
-    default: 560,
+    default: 1_600,
     step: 20,
     group: "Scatter",
   },
@@ -698,7 +701,7 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Rock density",
     min: 0,
     max: 2,
-    default: 0.7,
+    default: 1.15,
     step: 0.01,
     group: "Scatter",
   },
@@ -743,7 +746,7 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Aurora",
     min: 0,
     max: 2,
-    default: 0.8,
+    default: 0.0,
     step: 0.01,
     group: "Weather",
   },

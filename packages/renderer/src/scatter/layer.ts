@@ -1,5 +1,7 @@
 import {
   SCATTER_FAMILY_COUNT,
+  SCATTER_FAMILY_GRASS,
+  SCATTER_FAMILY_ROCK,
   SCATTER_KIND_COUNT,
   SCATTER_VARIANT_COUNT,
   keepScatterInstance,
@@ -15,16 +17,13 @@ import {
   type BufferGeometry,
   type Group,
   type IUniform,
+  type WebGLRenderer,
 } from "three";
 import { chunkMeshKey } from "../chunkCoverage";
 import type { ChunkMeshPayload } from "../chunkMeshes";
 import { scatterLodBands, type ScatterBand } from "./bands";
-import {
-  FAMILY_METRICS,
-  SCATTER_LOD_COUNT,
-  createScatterGeometries,
-  scatterGeometryIndex,
-} from "./meshes";
+import { cardGeometry } from "./cards";
+import { disposePrototype, loadScatterPrototypes, type ScatterPrototype } from "./models";
 
 export interface ScatterFrame {
   cameraWorld: Vec3;
@@ -58,7 +57,6 @@ interface Held {
   variant: Uint8Array;
   color: Uint8Array;
   rank: Uint8Array;
-  born: number;
 }
 
 interface Slot {
@@ -69,6 +67,9 @@ interface Slot {
   variant: number;
   lod: number;
   kind: number;
+  unit: boolean;
+  width: number;
+  height: number;
   phase: InstancedBufferAttribute;
   color: InstancedBufferAttribute;
   in0: IUniform<number>;
@@ -77,11 +78,14 @@ interface Slot {
   out1: IUniform<number>;
 }
 
+const LOD_COUNT = 3;
+
 const VERTEX_HOOK = /* glsl */ `
 attribute float aPhase;
 uniform float uTime;
 uniform float uWind;
 uniform float uSway;
+uniform float uHeight;
 uniform float uIn0;
 uniform float uIn1;
 uniform float uOut0;
@@ -90,16 +94,16 @@ varying float vFade;
 `;
 
 function capacityFor(family: number, lod: number): number {
-  if (family === 6) return lod === 2 ? 2400 : 1400;
-  if (family === 7) return 520;
-  if (lod === 0) return 380;
-  return 640;
+  if (family === SCATTER_FAMILY_GRASS) return lod === 0 ? 700 : lod === 2 ? 7000 : 2800;
+  if (family === SCATTER_FAMILY_ROCK) return lod === 0 ? 1_200 : lod === 2 ? 6_000 : 2_500;
+  if (lod === 0) return 420;
+  return lod === 2 ? 2800 : 1600;
 }
 
 function kindOfFamily(family: number): number {
   if (family <= 2) return 0;
   if (family <= 5) return 1;
-  if (family === 6) return 2;
+  if (family === SCATTER_FAMILY_GRASS) return 2;
   return 3;
 }
 
@@ -123,9 +127,12 @@ function cross(
  * Instanced plants and rocks. Positions stay chunk-local until this writes
  * a camera-relative matrix, so the GPU never sees a planet-centered float32.
  * LOD bands overlap and scale to zero at their edges, which is what keeps a
- * walk from popping.
+ * walk from popping. Models load once; until they arrive the layer draws nothing.
  */
-export function createScatterLayer(parent: Group): {
+export function createScatterLayer(
+  parent: Group,
+  renderer: WebGLRenderer,
+): {
   add(payload: ChunkMeshPayload): void;
   remove(key: string): void;
   clear(): void;
@@ -135,24 +142,64 @@ export function createScatterLayer(parent: Group): {
   const held = new Map<string, Held>();
   const time: IUniform<number> = { value: 0 };
   const wind: IUniform<number> = { value: 0.85 };
-  const geometries = createScatterGeometries();
   const materials: MeshStandardMaterial[] = [];
-  const slots: Slot[] = [];
-  const slotByKey = new Map<string, Slot>();
+  let slots: Slot[] = [];
+  let slotByKey = new Map<string, Slot>();
+  let disposed = false;
+  let release: (() => void) | null = null;
 
-  for (let family = 0; family < SCATTER_FAMILY_COUNT; family += 1) {
-    for (let variant = 0; variant < SCATTER_VARIANT_COUNT; variant += 1) {
-      for (let lod = 0; lod < SCATTER_LOD_COUNT; lod += 1) {
-        if (lod === 2 && variant > 0) continue;
-        const source = geometries[scatterGeometryIndex(family, variant, lod)];
-        if (!source) continue;
-        const slot = createSlot(source, family, variant, lod, time, wind, materials);
-        slots.push(slot);
-        slotByKey.set(`${family}:${variant}:${lod}`, slot);
+  const mount = (prototypes: readonly ScatterPrototype[]): (() => void) => {
+    const crossed = cardGeometry(true);
+    const single = cardGeometry(false);
+    const owned: BufferGeometry[] = [crossed, single];
+    const targets = prototypes.map((prototype) => prototype.target);
+    const byModel = new Map(
+      prototypes.map((prototype) => [`${prototype.family}:${prototype.variant}`, prototype]),
+    );
+    const next: Slot[] = [];
+    const keys = new Map<string, Slot>();
+    for (let family = 0; family < SCATTER_FAMILY_COUNT; family += 1) {
+      for (let variant = 0; variant < SCATTER_VARIANT_COUNT; variant += 1) {
+        const prototype = byModel.get(`${family}:${variant}`);
+        if (!prototype) continue;
+        owned.push(prototype.geometry);
+        for (let lod = 0; lod < LOD_COUNT; lod += 1) {
+          const source = lod === 0 ? prototype.geometry : lod === 1 ? crossed : single;
+          const slot = createSlot(source, prototype, lod, time, wind, materials);
+          next.push(slot);
+          keys.set(`${family}:${variant}:${lod}`, slot);
+          parent.add(slot.mesh);
+        }
       }
     }
-  }
-  for (const slot of slots) parent.add(slot.mesh);
+    for (const geometry of owned) geometry.dispose();
+    slots = next;
+    slotByKey = keys;
+    return () => {
+      for (const slot of next) {
+        slot.mesh.removeFromParent();
+        slot.mesh.geometry.dispose();
+      }
+      for (const material of materials) material.dispose();
+      for (const target of targets) target.dispose();
+      materials.length = 0;
+      slots = [];
+      slotByKey = new Map();
+    };
+  };
+
+  void loadScatterPrototypes(renderer).then(
+    (prototypes) => {
+      if (disposed) {
+        for (const prototype of prototypes) disposePrototype(prototype);
+        return;
+      }
+      release = mount(prototypes);
+    },
+    (error: unknown) => {
+      console.error("Scatter models failed to load", error);
+    },
+  );
 
   function reset(): void {
     for (const slot of slots) slot.count = 0;
@@ -190,7 +237,6 @@ export function createScatterLayer(parent: Group): {
         variant: payload.scatterVariant,
         color: payload.scatterColor,
         rank: payload.scatterRank,
-        born: Number.NaN,
       });
     },
     remove(key) {
@@ -215,7 +261,7 @@ export function createScatterLayer(parent: Group): {
         slot.out1.value = band.out1;
       }
       reset();
-      if (!frame.show || !(frame.drawRadius > 0)) {
+      if (!frame.show || !(frame.drawRadius > 0) || slots.length === 0) {
         publish(slots, false);
         return { instances: 0, draws: 0 };
       }
@@ -227,7 +273,6 @@ export function createScatterLayer(parent: Group): {
         const dz = chunk.origin.z - camera.z;
         const distance = Math.hypot(dx, dy, dz);
         if (distance - chunk.boundingRadius > frame.drawRadius) continue;
-        if (!Number.isFinite(chunk.born)) chunk.born = frame.time;
         ordered.push({ held: chunk, distance });
       }
       ordered.sort((a, b) => a.distance - b.distance);
@@ -235,27 +280,24 @@ export function createScatterLayer(parent: Group): {
       return publish(slots, true);
     },
     dispose() {
+      disposed = true;
       held.clear();
-      for (const slot of slots) {
-        slot.mesh.removeFromParent();
-        slot.mesh.geometry.dispose();
-      }
-      for (const material of materials) material.dispose();
-      for (const geometry of geometries) geometry.dispose();
+      release?.();
+      release = null;
     },
   };
 }
 
 function createSlot(
   source: BufferGeometry,
-  family: number,
-  variant: number,
+  prototype: ScatterPrototype,
   lod: number,
   time: IUniform<number>,
   wind: IUniform<number>,
   materials: MeshStandardMaterial[],
 ): Slot {
-  const capacity = capacityFor(family, lod);
+  const unit = lod > 0;
+  const capacity = capacityFor(prototype.family, lod);
   const geometry = source.clone();
   const phase = new InstancedBufferAttribute(new Float32Array(capacity), 1);
   phase.setUsage(DynamicDrawUsage);
@@ -266,17 +308,22 @@ function createSlot(
   const in1: IUniform<number> = { value: 0 };
   const out0: IUniform<number> = { value: 1 };
   const out1: IUniform<number> = { value: 1 };
-  const sway = FAMILY_METRICS[family]?.sway ?? 0;
+  const meshHeight = unit ? 1 : prototype.meshHeight;
   const material = new MeshStandardMaterial({
-    roughness: family === 7 ? 0.92 : 0.78,
+    color: 0xffffff,
+    roughness: prototype.family === SCATTER_FAMILY_ROCK ? 0.94 : 0.8,
     metalness: 0,
-    side: lod === 2 || family === 6 ? DoubleSide : FrontSide,
+    side: unit || prototype.shell ? DoubleSide : FrontSide,
+    vertexColors: !unit,
+    alphaTest: unit ? 0.35 : 0,
   });
-  material.customProgramCacheKey = () => "planet-scatter-sway-v1";
+  if (unit) material.map = prototype.albedo;
+  material.customProgramCacheKey = () => "planet-scatter-sway-v3";
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uWind = wind;
-    shader.uniforms.uSway = { value: sway };
+    shader.uniforms.uSway = { value: prototype.sway };
+    shader.uniforms.uHeight = { value: meshHeight };
     shader.uniforms.uIn0 = in0;
     shader.uniforms.uIn1 = in1;
     shader.uniforms.uOut0 = out0;
@@ -285,8 +332,9 @@ function createSlot(
     shader.vertexShader = shader.vertexShader.replace(
       "#include <begin_vertex>",
       `#include <begin_vertex>
-float swayH = smoothstep(0.02, 0.9, position.y);
-transformed.x += sin(uTime * 1.45 + aPhase * 6.2831853) * uWind * uSway * swayH * swayH;
+float swayH = smoothstep(0.12, 0.92, position.y / max(uHeight, 0.001));
+// uSway is a fraction of height. Meshes are already in meters, so scale by uHeight.
+transformed.x += sin(uTime * 1.45 + aPhase * 6.2831853) * uWind * uSway * uHeight * swayH * swayH;
 #ifdef USE_INSTANCING
   {
     float scatterDist = length(instanceMatrix[3].xyz);
@@ -322,16 +370,19 @@ if (vFade < 0.03) discard;`,
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
   mesh.castShadow = false;
-  mesh.receiveShadow = true;
-  mesh.name = `scatter:${family}:${variant}:${lod}`;
+  mesh.receiveShadow = lod === 0;
+  mesh.name = `scatter:${prototype.family}:${prototype.variant}:${lod}`;
   return {
     mesh,
     capacity,
     count: 0,
-    family,
-    variant,
+    family: prototype.family,
+    variant: prototype.variant,
     lod,
-    kind: kindOfFamily(family),
+    kind: kindOfFamily(prototype.family),
+    unit,
+    width: prototype.cardWidth,
+    height: prototype.cardHeight,
     phase,
     color,
     in0,
@@ -364,7 +415,6 @@ function writeChunk(
   bands: readonly (readonly [ScatterBand, ScatterBand, ScatterBand])[],
   byKey: ReadonlyMap<string, Slot>,
 ): void {
-  const appear = Math.min(1, Math.max(0, (frame.time - chunk.born) / 0.45));
   for (let index = 0; index < chunk.count; index += 1) {
     const kind = chunk.kind[index] ?? 0;
     const family = chunk.family[index] ?? 0;
@@ -379,28 +429,27 @@ function writeChunk(
     const distance = Math.hypot(px, py, pz);
     if (distance > frame.drawRadius) continue;
     const up = normalize(chunk.origin.x + lx, chunk.origin.y + ly, chunk.origin.z + lz);
-    const scale = (chunk.scale[index] ?? 1) * appear;
-    const metric = FAMILY_METRICS[family] ?? FAMILY_METRICS[0];
+    const scatterScale = chunk.scale[index] ?? 1;
     const yaw = chunk.yaw[index] ?? 0;
     const kindBands = bands[kind];
-    if (!kindBands || !metric) continue;
-    for (let lod = 0; lod < SCATTER_LOD_COUNT; lod += 1) {
+    if (!kindBands) continue;
+    const variant = chunk.variant[index] ?? 0;
+    for (let lod = 0; lod < LOD_COUNT; lod += 1) {
       const band = kindBands[lod];
       if (!band || distance < band.in0 || distance > band.out1) continue;
-      const variant = lod === 2 ? 0 : (chunk.variant[index] ?? 0);
       const slot = byKey.get(`${family}:${variant}:${lod}`);
       if (!slot || slot.count >= slot.capacity) continue;
-      const basis = lod === 2 ? billboardBasis(up, px, py, pz) : yawBasis(up, yaw);
-      const sx = (lod === 2 ? metric.width : 1) * scale;
-      const sy = (lod === 2 ? metric.height : 1) * scale;
-      const sz = lod === 2 ? scale : scale;
-      writeMatrix(slot, slot.count, basis, sx, sy, sz, px, py, pz);
+      const basis = slot.unit && lod === 2 ? billboardBasis(up, px, py, pz) : yawBasis(up, yaw);
+      const width = slot.unit ? slot.width * scatterScale : scatterScale;
+      const height = slot.unit ? slot.height * scatterScale : scatterScale;
+      const depth = slot.unit ? slot.width * scatterScale : scatterScale;
+      writeMatrix(slot, slot.count, basis, width, height, depth, px, py, pz);
       const phaseArray = slot.phase.array as Float32Array;
       phaseArray[slot.count] = chunk.phase[index] ?? 0;
       const colorArray = slot.color.array as Float32Array;
-      colorArray[slot.count * 3] = (chunk.color[index * 3] ?? 0) / 255;
-      colorArray[slot.count * 3 + 1] = (chunk.color[index * 3 + 1] ?? 0) / 255;
-      colorArray[slot.count * 3 + 2] = (chunk.color[index * 3 + 2] ?? 0) / 255;
+      colorArray[slot.count * 3] = (chunk.color[index * 3] ?? 255) / 255;
+      colorArray[slot.count * 3 + 1] = (chunk.color[index * 3 + 1] ?? 255) / 255;
+      colorArray[slot.count * 3 + 2] = (chunk.color[index * 3 + 2] ?? 255) / 255;
       slot.count += 1;
     }
   }

@@ -8,6 +8,7 @@ import {
 } from "./data/materials";
 import type { PlanetParams } from "./params";
 import type { PlanetSample } from "./sample";
+import { reliefScale } from "./relief";
 import { CONTINENT_SHELF_M, OCEAN_BASIN_M, tectonicActivity } from "./tectonics/fields";
 import { BoundaryKind, CrustKind } from "./tectonics/plates";
 import { clamp, smoothstep } from "./vec3";
@@ -158,9 +159,12 @@ function terrainColor(params: PlanetParams, sample: PlanetSample, slope: number)
     return SHORE;
   }
   const activity = tectonicActivity(params);
+  // Shelf plus the relief slider, so a mid-elevation continent is not already snow.
   const landSpan = Math.max(
-    CONTINENT_SHELF_M + Math.max(0, params.mountainHeight) * activity,
-    Math.abs(params.amplitude) - shoreWidth,
+    (CONTINENT_SHELF_M +
+      Math.max(0, params.mountainHeight) * activity +
+      Math.abs(params.amplitude)) *
+      reliefScale(params.radius),
     1,
   );
   const t = clamp((sample.seaRelativeHeight - shoreWidth) / landSpan, 0, 1);

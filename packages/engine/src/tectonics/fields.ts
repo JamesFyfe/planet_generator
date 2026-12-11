@@ -3,6 +3,7 @@ import { craterReliefMeters } from "../features/craters";
 import { fbm, ridgedMultifractal } from "../noise/fractal";
 import { simplex3 } from "../noise/simplex";
 import type { PlanetParams } from "../params";
+import { reliefScale } from "../relief";
 import { clamp } from "../vec3";
 import {
   BoundaryKind,
@@ -15,11 +16,13 @@ import {
 import type { Hotspot, Plate, PlateModel } from "./plates";
 
 /**
- * Meters. Shelves stay when activity is zero so continents are not only a
- * noise mask. Boundary sliders add ranges, rifts, trenches, and arcs on top.
+ * Reference meters on a 50 km planet. Shelves stay when
+ * activity is zero so continents are not only a noise mask. The height is
+ * scaled with radius when a surface is built. A 2 km shelf on a 50 km world
+ * froze the plateaus and dumped their moisture on the first climb.
  */
-export const CONTINENT_SHELF_M = 2_000;
-export const OCEAN_BASIN_M = 3_600;
+export const CONTINENT_SHELF_M = 700;
+export const OCEAN_BASIN_M = 1_450;
 
 const COAST_RADIANS = 0.2;
 const COLLISION_RADIANS = 0.34;
@@ -95,9 +98,9 @@ function duneReliefMeters(params: PlanetParams): number {
 }
 
 export function terrainRelief(params: PlanetParams): number {
+  const scale = reliefScale(params.radius);
   return (
-    tectonicReliefMeters(params) +
-    Math.abs(params.amplitude) +
+    (tectonicReliefMeters(params) + Math.abs(params.amplitude)) * scale +
     craterReliefMeters(params) +
     volcanoReliefMeters(params) +
     canyonReliefMeters(params) +

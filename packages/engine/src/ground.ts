@@ -1,4 +1,5 @@
 import type { Planet } from "./planet";
+import { effectiveSeaLevel } from "./relief";
 import { sampleDirection, surfaceFrame } from "./sample";
 import type { PlanetSample } from "./sample";
 import type { Vec3 } from "./noise/domainWarp";
@@ -60,7 +61,7 @@ export function queryGround(planet: Planet, direction: Vec3): GroundHit {
   const frame = surfaceFrame(planet.params, direction, planet.bake);
   const radius = planet.params.radius;
   const terrainRadius = Math.max(radius + frame.sample.height, radius * 1e-4);
-  const water = waterSurface(frame.sample, planet.params.seaLevel);
+  const water = waterSurface(frame.sample, effectiveSeaLevel(planet.params));
   return {
     direction: frame.direction,
     terrainHeight: frame.sample.height,

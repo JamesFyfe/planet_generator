@@ -30,6 +30,9 @@ uniform float uBiomeCount;
 uniform float uMaterialCount;
 uniform float uWetness;
 uniform float uSnowCover;
+uniform float uScatterRadius;
+uniform float uCanopyStrength;
+varying float vCanopy;
 varying float vSeaHeight;
 varying float vSlope;
 varying float vBiomeId;
@@ -114,6 +117,15 @@ vec3 stratumBands(float seaHeight) {
   return mix(shale, sand, f);
 }
 
+float biomeCanopy(float id) {
+  if (abs(id - 3.0) < 0.5 || abs(id - 4.0) < 0.5 || abs(id - 8.0) < 0.5) return 0.9;
+  if (abs(id - 10.0) < 0.5) return 0.55;
+  if (abs(id - 5.0) < 0.5) return 0.48;
+  if (abs(id - 2.0) < 0.5) return 0.32;
+  if (abs(id - 6.0) < 0.5) return 0.22;
+  return 0.0;
+}
+
 vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPos, vec3 worldNormal) {
   vec3 color;
   if (seaHeight < 0.0) {
@@ -126,7 +138,9 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPo
       clamp(vBiomeWeight, 0.0, 1.0)
     );
     float glow = materialGlow(vMaterialId);
-    float altitude = smoothstep(0.42, 0.9, clamp(seaHeight / max(uAmplitude, 1.0), 0.0, 1.0));
+    // The relief bound includes the ocean basin, so a plateau is a small
+    // fraction of it. Frost only the crests; biomes paint the real snow.
+    float altitude = smoothstep(0.62, 0.96, clamp(seaHeight / max(uAmplitude, 1.0), 0.0, 1.0));
     if (abs(vMaterialId - 5.0) < 0.5) {
       vec3 bands = stratumBands(seaHeight);
       color = mix(biome, bands, 0.9);
@@ -150,7 +164,7 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPo
       color = mix(biome, rock, 0.28);
       color = mix(color, vec3(0.45, 0.40, 0.36), smoothstep(0.28, 0.72, slopeAngle));
       // Fresh lava stays hot on a summit. Other materials keep the snow line.
-      color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.8 * (1.0 - glow));
+      color = mix(color, vec3(0.93, 0.95, 0.97), altitude * 0.45 * (1.0 - glow));
       color = mix(color, vec3(0.78, 0.16, 0.03), glow * 0.86);
     }
     vec3 river = vec3(0.07, 0.28, 0.42);
@@ -172,6 +186,20 @@ vec3 terrainAlbedo(float seaHeight, float slopeAngle, vec3 grainPos, vec3 saltPo
     else if (vBiomeId > 2.5 && vBiomeId < 5.5 || abs(vBiomeId - 8.0) < 0.5) tint = vec3(0.86, 1.02, 0.8);
     color *= mix(1.0, 0.78 + fine * 0.46, fade);
     color = mix(color, color * tint, fade * 0.4 * detailPatch);
+  }
+  if (seaHeight >= 0.0 && uCanopyStrength > 0.001) {
+    float primary = biomeCanopy(vBiomeId);
+    float secondary = biomeCanopy(vBiomeSecondary);
+    float cover = mix(secondary, primary, clamp(vBiomeWeight, 0.0, 1.0));
+    float edge = min(max(uScatterRadius, 1.0), 1100.0);
+    float farCover = smoothstep(edge * 0.42, edge * 0.9, length(vEyePos));
+    float canopy = max(vCanopy, farCover) * uCanopyStrength * cover;
+    canopy *= 1.0 - smoothstep(0.42, 0.82, slopeAngle);
+    canopy *= 1.0 - clamp(vRiverMask, 0.0, 1.0);
+    vec3 shade = vec3(0.015, 0.09, 0.035);
+    if (abs(vBiomeId - 6.0) < 0.5) shade = vec3(0.20, 0.22, 0.08);
+    else if (abs(vBiomeId - 2.0) < 0.5) shade = vec3(0.15, 0.20, 0.13);
+    color = mix(color, shade, canopy);
   }
   float ground = smoothstep(-1.0, 8.0, seaHeight);
   float wet = uWetness * ground * (1.0 - smoothstep(0.5, 0.85, slopeAngle));
@@ -212,6 +240,10 @@ export interface TerrainReliefUniforms {
   uWetness: IUniform<number>;
   /** 0–1 snow tint for the ground under the camera. */
   uSnowCover: IUniform<number>;
+  /** Meters. Vegetated ground darkens past the distance where instances draw. */
+  uScatterRadius: IUniform<number>;
+  /** 0 leaves coarse and distant forest at the bare biome color. */
+  uCanopyStrength: IUniform<number>;
 }
 
 export interface TerrainPalettes {
@@ -262,6 +294,8 @@ export function applyTerrainShader(
   shader.uniforms.uMaterialCount = uniforms.uMaterialCount;
   shader.uniforms.uWetness = uniforms.uWetness;
   shader.uniforms.uSnowCover = uniforms.uSnowCover;
+  shader.uniforms.uScatterRadius = uniforms.uScatterRadius;
+  shader.uniforms.uCanopyStrength = uniforms.uCanopyStrength;
 
   shader.vertexShader = mustReplace(
     shader.vertexShader,
@@ -276,6 +310,7 @@ attribute float biomeSecondary;
 attribute float biomeWeight;
 attribute float materialId;
 attribute float riverMask;
+attribute float canopy;
 varying float vSeaHeight;
 varying float vSlope;
 varying float vBiomeId;
@@ -283,6 +318,7 @@ varying float vBiomeSecondary;
 varying float vBiomeWeight;
 varying float vMaterialId;
 varying float vRiverMask;
+varying float vCanopy;
 varying vec3 vWorldPos;
 varying vec3 vEyePos;
 varying vec3 vGrainPos;
@@ -302,6 +338,7 @@ vBiomeSecondary = biomeSecondary;
 vBiomeWeight = biomeWeight;
 vMaterialId = materialId;
 vRiverMask = riverMask;
+vCanopy = canopy;
 vec3 eye = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWorldPos = eye + uCameraWorld;
 vEyePos = eye;
@@ -539,13 +576,15 @@ export function createTerrainMaterial(palettes?: TerrainPalettes): {
     uMaterialCount: { value: palettes?.materialCount ?? 1 },
     uWetness: { value: 0 },
     uSnowCover: { value: 0 },
+    uScatterRadius: { value: 1_600 },
+    uCanopyStrength: { value: 1 },
   };
   const material = new MeshStandardMaterial({
     roughness: 0.9,
     metalness: 0,
     vertexColors: false,
   });
-  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v8";
+  material.customProgramCacheKey = () => "planet-terrain-biome-triplanar-v11";
   cameraByMaterial.set(material, uniforms.uCameraWorld.value);
   material.onBeforeCompile = (shader) => {
     applyTerrainShader(shader, uniforms);

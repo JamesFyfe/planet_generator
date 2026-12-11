@@ -270,7 +270,7 @@ describe("climate bake", () => {
       } else if ((bake.continentality[index] ?? 0) > 0.45) {
         inland += 1;
         expect(bake.oceanDistance[index] ?? 0).toBeGreaterThan(0);
-        expect(bake.moisture[index] ?? 1).toBeLessThan(0.75);
+        expect(bake.moisture[index] ?? 1).toBeLessThan(0.92);
       }
     }
     expect(ocean).toBeGreaterThan(100);
@@ -293,18 +293,23 @@ describe("climate bake", () => {
       const id = BIOMES.find((biome) => biome.index === point.biomeId)?.id ?? "unknown";
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
+    const land = [...counts.values()].reduce((sum, count) => sum + count, 0);
     const ice = (counts.get("ice_cap") ?? 0) + (counts.get("tundra") ?? 0);
-    const dry = (counts.get("desert") ?? 0) + (counts.get("grassland") ?? 0);
-    const lush =
+    const desert = counts.get("desert") ?? 0;
+    const forest =
       (counts.get("tropical_rainforest") ?? 0) +
       (counts.get("temperate_forest") ?? 0) +
       (counts.get("boreal_forest") ?? 0) +
       (counts.get("wetland") ?? 0);
-    expect(ice, JSON.stringify([...counts.entries()])).toBeGreaterThan(20);
-    expect(dry, JSON.stringify([...counts.entries()])).toBeGreaterThan(20);
-    // Tectonic shelves are higher and drier than the old noise mask, so forest
-    // is a thin windward band rather than a large share of the land cells.
-    expect(lush, JSON.stringify([...counts.entries()])).toBeGreaterThan(8);
+    const verdant = forest + (counts.get("grassland") ?? 0) + (counts.get("savanna") ?? 0);
+    const summary = JSON.stringify([...counts.entries()]);
+    expect(land, summary).toBeGreaterThan(100);
+    expect(ice / land, summary).toBeGreaterThan(0.04);
+    expect(ice / land, summary).toBeLessThan(0.28);
+    expect(desert, summary).toBeGreaterThan(8);
+    expect(desert / land, summary).toBeLessThan(0.22);
+    expect(forest / land, summary).toBeGreaterThan(0.22);
+    expect(verdant / land, summary).toBeGreaterThan(0.45);
   });
 
   it("crosses cube-face edges without a cell pointing at itself", () => {

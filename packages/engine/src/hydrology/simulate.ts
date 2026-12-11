@@ -756,7 +756,9 @@ function writeGlaciers(input: HydroInput, ocean: Uint8Array, glacier: Float32Arr
 
 /** Shared by the bake and by samples taken between cells. */
 export function glacierFraction(temperature: number, moisture: number, shift: number): number {
-  const cold = smoothstep(5 + shift, -12 + shift, temperature);
+  // Freezing, not merely cool. A plateau a few degrees above zero stays
+  // vegetated; the ice sheet starts once the year is actually cold.
+  const cold = smoothstep(-2 + shift, -18 + shift, temperature);
   const moist = 0.45 + 0.55 * smoothstep(0.02, 0.4, moisture);
   return clamp01(cold * moist);
 }

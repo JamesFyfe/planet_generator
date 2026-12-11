@@ -40,6 +40,7 @@ export {
   serializeGlobalBake,
 } from "./tectonics/bake";
 export { terrainRelief } from "./tectonics/fields";
+export { RELIEF_REFERENCE_RADIUS_M, effectiveSeaLevel, reliefScale } from "./relief";
 export { BIOME_COUNT, biomeDebugId, biomePaletteRgba } from "./data/biomes";
 export { MATERIAL_COUNT, materialPaletteRgba } from "./data/materials";
 export {

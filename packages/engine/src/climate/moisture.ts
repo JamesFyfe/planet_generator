@@ -6,11 +6,14 @@
  * a climb (windward) and keeps what is left on a descent (rain shadow).
  */
 
-/** Meters of climb that rains out most of the arriving moisture. */
-const RAIN_CLIMB_M = 900;
+/**
+ * Meters of climb that rains out most of the arriving moisture.
+ * A gentle coastal ramp should stay wet. A range still casts a shadow.
+ */
+const RAIN_CLIMB_M = 1_800;
 
 /** Fraction of moisture lost per land cell even on flat ground, so a long fetch dries out. */
-const TRAVEL_LOSS = 0.035;
+const TRAVEL_LOSS = 0.016;
 
 export interface AdvectCell {
   ocean: boolean;
@@ -59,7 +62,7 @@ export function advectMoisture(
       const climb = cell.height - (cells[cell.upwind]?.height ?? cell.height);
       const dropped =
         climb > 0
-          ? traveled * Math.min(climb / RAIN_CLIMB_M, 0.9) * orographic
+          ? traveled * Math.min(climb / RAIN_CLIMB_M, 0.82) * orographic
           : traveled * 0.012 * orographic;
       const kept = Math.max(0, traveled - dropped);
       next[index] = kept;

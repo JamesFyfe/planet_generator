@@ -5,6 +5,7 @@ import { iceMaterial, sampleGlacier, sampleHydrology } from "./hydrology/bake";
 import type { HydrologySample } from "./hydrology/bake";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
+import { effectiveSeaLevel, reliefScale } from "./relief";
 import { terrainHeight } from "./terrain";
 import type { GlobalBake } from "./tectonics/bake";
 import { getGlobalBake } from "./tectonics/bake";
@@ -124,9 +125,11 @@ function carvedBase(
   bake: GlobalBake | undefined,
   hydro: HydrologySample,
 ): number {
+  const scale = reliefScale(params.radius);
   const tectonic = fieldsFor(params, bake).sample(unitDir);
   const detail = terrainHeight(params, unitDir) * (1 - 0.45 * hydro.riverMask);
-  return tectonic.height - hydro.carve + detail;
+  // The plate bake is reference meters so a radius drag does not rebake it.
+  return tectonic.height * scale - hydro.carve + detail;
 }
 
 function heightAt(
@@ -162,7 +165,7 @@ export function sampleDirection(
     carvedBase(params, direction, fields, hydro),
     detail,
   );
-  const seaRelativeHeight = featured.height - params.seaLevel;
+  const seaRelativeHeight = featured.height - effectiveSeaLevel(params);
   const climate = sampleClimate(params, direction, seaRelativeHeight);
   const glacier = sampleGlacier(params, direction, seaRelativeHeight, climate.moisture);
   const surface = applyFeatureSurface(
@@ -200,7 +203,7 @@ export function sampleDirection(
     lakeLevel: hydro.lakeLevel,
     glacier,
     delta: hydro.delta,
-    waterLevel: renderedWaterLevel(hydro, featured.height, params.seaLevel),
+    waterLevel: renderedWaterLevel(hydro, featured.height, effectiveSeaLevel(params)),
   };
 }
 

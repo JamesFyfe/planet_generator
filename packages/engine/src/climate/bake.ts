@@ -1,5 +1,6 @@
 import type { Vec3 } from "../noise/domainWarp";
 import { PLANET_PARAM_REGISTRY, isWeatherVisualParam, type PlanetParams } from "../params";
+import { effectiveSeaLevel, reliefScale } from "../relief";
 import { shoreWidthMeters } from "../shore";
 import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
@@ -18,7 +19,12 @@ import {
 import { materialIndexFromPlate, type PlateSample } from "./material";
 import { advectMoisture, type AdvectCell } from "./moisture";
 import { plateFromBake } from "./plates";
-import { seaLevelTemperatureC, surfaceTemperatureC } from "./temperature";
+import {
+  latitudeRadians,
+  seaLevelTemperatureC,
+  subtropicalDryness,
+  surfaceTemperatureC,
+} from "./temperature";
 import { prevailingWind } from "./wind";
 
 /**
@@ -115,7 +121,7 @@ export function sampleClimate(
     seaRelativeHeight,
     slope: usedSlope,
     materialId,
-    shoreWidth: shoreWidthMeters(params.radius, params.amplitude),
+    shoreWidth: shoreWidthMeters(params.radius, params.amplitude * reliefScale(params.radius)),
     sharpness: params.biomeSharpness,
   });
   return {
@@ -149,11 +155,13 @@ function buildClimateBake(params: PlanetParams): ClimateBake {
   const ocean = new Uint8Array(count);
 
   const plates = getGlobalBake(params);
+  const scale = reliefScale(params.radius);
+  const sea = effectiveSeaLevel(params);
   for (let index = 0; index < count; index++) {
     const direction = climateCellDirection(index, resolution);
     directions[index] = direction;
     const tectonic = plates.sample(direction);
-    const height = tectonic.height + terrainHeight(params, direction) - params.seaLevel;
+    const height = tectonic.height * scale + terrainHeight(params, direction) - sea;
     seaRelativeHeight[index] = height;
     ocean[index] = height < 0 ? 1 : 0;
     seaLevelTemperature[index] = seaLevelTemperatureC(params, direction);
@@ -197,8 +205,28 @@ function buildClimateBake(params: PlanetParams): ClimateBake {
   const moisture = advected.moisture;
   for (let index = 0; index < count; index++) {
     if (ocean[index] === 1) continue;
+    const direction = directions[index];
+    if (!direction) continue;
     const inland = continentality[index] ?? 0;
-    moisture[index] = Math.max(0, (moisture[index] ?? 0) * (1 - 0.68 * inland));
+    const kept = moisture[index] ?? 0;
+    const fell = advected.rainfall[index] ?? 0;
+    // Orographic rain leaves the air column, but that water fell on this
+    // cell. Classifying on the leftover air turned every climb into desert
+    // and left forest as a thin windward strip.
+    const available = Math.min(1, kept + fell);
+    const hadley = subtropicalDryness(latitudeRadians(direction));
+    const interior = inland * (0.3 + 0.55 * hadley);
+    moisture[index] = Math.max(0, available * (1 - interior));
+    const seaTemp = seaLevelTemperature[index] ?? 0;
+    if (seaTemp < 0) {
+      // Cold land is ice or tundra either way. A dry pole would not snow.
+      const frost = smoothstep(2, -10, seaTemp);
+      moisture[index] = Math.max(moisture[index] ?? 0, frost * 0.36);
+    }
+    const held = moisture[index] ?? 0;
+    // Flat ground drops only a trace of the column. Streams still carry the
+    // water the ground is holding, or the river threshold never trips.
+    advected.rainfall[index] = Math.max(fell, held * 0.45);
   }
 
   return {

@@ -1,4 +1,4 @@
-import { CHUNK_GRID_SIZE, chunkGridStepMeters } from "../chunk";
+import { CHUNK_GRID_SIZE, chunkGridStepMeters, chunkPatch } from "../chunk";
 import type { ChunkData, ChunkRequest } from "../chunk";
 import { BIOME_COUNT, biomeIndex } from "../data/biomes";
 import type { BiomeId } from "../data/biomes";
@@ -6,8 +6,14 @@ import { MATERIAL_ICE, MATERIAL_LAVA } from "../data/materials";
 import type { PlanetParams } from "../params";
 import { clamp, smoothstep } from "../vec3";
 
-/** Coarser than this is an orbit patch. It carries no instances. */
-export const SCATTER_MAX_GRID_STEP = 28;
+/**
+ * Coarser than this carries no instances. The ground shader darkens vegetated
+ * biomes instead, so a forest still reads from orbit. The step sits between
+ * LOD 7 and LOD 8 on the default planet: every finer tile shares one
+ * world-space set, and the empty parent is already behind the draw distance
+ * when it splits.
+ */
+export const SCATTER_MAX_GRID_STEP = 13;
 
 export const SCATTER_KIND_TREE = 0;
 export const SCATTER_KIND_SHRUB = 1;
@@ -30,14 +36,23 @@ export const SCATTER_VARIANT_COUNT = 2;
  * Hard cap for one chunk, every kind together. Quality presets draw a
  * prefix of this list; they do not ask the worker for a second layout.
  */
-export const SCATTER_CHUNK_BUDGET = 254;
+/**
+ * Safety stop, not the density control. Placement is a hash per world cell,
+ * so a count cap would drop plants a child chunk then draws. The budgets sit
+ * above a density-2 tile at the coarsest step that still carries instances.
+ */
+export const SCATTER_CHUNK_BUDGET = 14_000;
 
-export const SCATTER_KIND_BUDGET = [42, 36, 140, 36] as const;
+export const SCATTER_KIND_BUDGET = [2_400, 1_800, 3_200, 10_000] as const;
 
 /** Radians. Steeper than this and that kind is not placed. */
 export const SCATTER_MAX_SLOPE = [0.58, 0.78, 0.7, 1.15] as const;
 
-const KIND_SPACING_METERS = [4.5, 3.2, 1.35, 5] as const;
+/** Meters between candidate cells at density 1. Forests stay a stand; open ground does not. */
+const KIND_SPACING_METERS = [18, 16, 11, 5.2] as const;
+
+/** Cube-face arc used only to turn spacing into a stable cell count. */
+const FACE_ARC = Math.PI / 2;
 
 const SURFACE = CHUNK_GRID_SIZE * CHUNK_GRID_SIZE;
 
@@ -175,51 +190,36 @@ export function chunkAcceptsScatter(params: PlanetParams, request: ChunkRequest)
 }
 
 /**
- * Instances for one chunk. The hash is the seed, the tile, and the cell,
- * so the same chunk always places the same set. Water and over-steep cells
- * contribute nothing. Callers still drop the buffers outside the scatter
- * radius; the list itself does not depend on the camera.
+ * Instances for one chunk. Cells are a lattice on the cube face, hashed by
+ * seed, face, and cell — not by chunk lod — so a parent and its children
+ * place the same plant. Water and over-steep cells contribute nothing.
+ * Callers still drop the buffers outside the scatter radius; the list itself
+ * does not depend on the camera.
  */
 export function scatterFromChunk(chunk: ScatterField, params: PlanetParams): ScatterBuffers {
   const step = gridStep(chunk);
   if (!(step > 0) || step > SCATTER_MAX_GRID_STEP) return emptyScatter();
   if (!(params.vegetationDensity > 0) && !(params.rockDensity > 0)) return emptyScatter();
 
+  const patch = chunkPatch(chunk.request);
   const drafts: Draft[] = [];
   for (let kind = 0; kind < SCATTER_KIND_COUNT; kind += 1) {
     const density = kind === SCATTER_KIND_ROCK ? params.rockDensity : params.vegetationDensity;
     if (!(density > 0)) continue;
     const budget = SCATTER_KIND_BUDGET[kind] ?? 0;
     const spacing = (KIND_SPACING_METERS[kind] ?? 16) / Math.min(Math.max(density, 0.05), 2);
-    const edge = (CHUNK_GRID_SIZE - 1) * step;
-    // A chunk smaller than the spacing still runs one cell. Gate it so the
-    // average over tiles stays near one instance per spacing^2, instead of
-    // one per tiny chunk.
-    const coverage = (edge / spacing) ** 2;
-    if (coverage < 1) {
-      const gate = hashUnit(
-        scatterHash([
-          params.seed,
-          chunk.request.face + 1,
-          chunk.request.lod + 3,
-          chunk.request.x + 1,
-          chunk.request.y + 1,
-          kind + 1,
-          11,
-        ]),
-      );
-      if (gate < coverage && drafts.length < SCATTER_CHUNK_BUDGET) {
-        const draft = consider(chunk, params, kind, 0, 0, CHUNK_GRID_SIZE - 1);
-        if (draft) drafts.push(draft);
-      }
-      continue;
-    }
-    const stride = Math.max(1, Math.round(spacing / step));
+    const cells = cellsAcross(params.radius, spacing);
+    const uSpan = cellSpan(patch.u0, patch.u1, cells);
+    const vSpan = cellSpan(patch.v0, patch.v1, cells);
     let placed = 0;
-    for (let j = 0; j < CHUNK_GRID_SIZE - 1 && placed < budget; j += stride) {
-      for (let i = 0; i < CHUNK_GRID_SIZE - 1 && placed < budget; i += stride) {
-        if (drafts.length >= SCATTER_CHUNK_BUDGET) break;
-        const draft = consider(chunk, params, kind, i, j, stride);
+    let full = false;
+    for (let cellV = vSpan.lo; cellV <= vSpan.hi && placed < budget && !full; cellV += 1) {
+      for (let cellU = uSpan.lo; cellU <= uSpan.hi && placed < budget; cellU += 1) {
+        if (drafts.length >= SCATTER_CHUNK_BUDGET) {
+          full = true;
+          break;
+        }
+        const draft = considerCell(chunk, params, kind, cells, cellU, cellV, patch);
         if (!draft) continue;
         drafts.push(draft);
         placed += 1;
@@ -293,29 +293,47 @@ function hashUnit(hash: number): number {
   return (hash >>> 0) / 4294967296;
 }
 
-function consider(
+function cellsAcross(radius: number, spacing: number): number {
+  const face = Math.max(radius, 1) * FACE_ARC;
+  return Math.max(1, Math.round(face / Math.max(spacing, 0.25)));
+}
+
+function cellSpan(a0: number, a1: number, cells: number): { lo: number; hi: number } {
+  const toIndex = (value: number) => ((value + 1) / 2) * cells;
+  const lo = Math.max(0, Math.floor(toIndex(a0)));
+  const hi = Math.min(cells - 1, Math.floor(toIndex(a1) - 1e-8));
+  return { lo, hi };
+}
+
+function insidePatch(
+  patch: { u0: number; u1: number; v0: number; v1: number },
+  u: number,
+  v: number,
+): boolean {
+  if (u < patch.u0 || v < patch.v0) return false;
+  const uPast = patch.u1 >= 1 - 1e-7 ? u > patch.u1 + 1e-7 : u >= patch.u1;
+  const vPast = patch.v1 >= 1 - 1e-7 ? v > patch.v1 + 1e-7 : v >= patch.v1;
+  return !uPast && !vPast;
+}
+
+function considerCell(
   chunk: ScatterField,
   params: PlanetParams,
   kind: number,
-  i: number,
-  j: number,
-  stride: number,
+  cells: number,
+  cellU: number,
+  cellV: number,
+  patch: { u0: number; u1: number; v0: number; v1: number },
 ): Draft | null {
-  const request = chunk.request;
-  const hash = scatterHash([
-    params.seed,
-    request.face + 1,
-    request.lod + 3,
-    request.x + 1,
-    request.y + 1,
-    i + 1,
-    j + 1,
-    kind + 1,
-  ]);
-  const jitterU = hashUnit(hash);
-  const jitterV = hashUnit(scatterHash([hash, 2]));
-  const fu = Math.min(CHUNK_GRID_SIZE - 1.001, i + jitterU * stride);
-  const fv = Math.min(CHUNK_GRID_SIZE - 1.001, j + jitterV * stride);
+  const hash = scatterHash([params.seed, chunk.request.face + 1, cellU + 1, cellV + 1, kind + 1]);
+  const u = ((cellU + hashUnit(hash)) / cells) * 2 - 1;
+  const v = ((cellV + hashUnit(scatterHash([hash, 2]))) / cells) * 2 - 1;
+  if (!insidePatch(patch, u, v)) return null;
+  const spanU = patch.u1 - patch.u0 || 1;
+  const spanV = patch.v1 - patch.v0 || 1;
+  const grid = CHUNK_GRID_SIZE - 1;
+  const fu = Math.min(grid - 0.001, Math.max(0, ((u - patch.u0) / spanU) * grid));
+  const fv = Math.min(grid - 0.001, Math.max(0, ((v - patch.v0) / spanV) * grid));
   const i0 = Math.floor(fu);
   const j0 = Math.floor(fv);
   const i1 = Math.min(CHUNK_GRID_SIZE - 1, i0 + 1);
@@ -362,7 +380,7 @@ function consider(
   const variantRoll = hashUnit(scatterHash([hash, 4]));
   const scaleRoll = hashUnit(scatterHash([hash, 5]));
   const tint = hashUnit(scatterHash([hash, 6]));
-  const color = instanceColor(kind, family, material, tint);
+  const color = instanceColor(kind, material, tint);
   let scale = 0.78 + scaleRoll * 0.46;
   if (family === SCATTER_FAMILY_TUNDRA && kind === SCATTER_KIND_TREE) scale *= 0.45;
   if (family === SCATTER_FAMILY_SCRUB) scale *= 0.72;
@@ -449,8 +467,9 @@ function placementFactor(
   if (kind === SCATTER_KIND_ROCK) {
     factor *= 1.1 - 0.55 * clamp(moisture, 0, 1);
     const slopeT = smoothstep(0.25, 0.9, slope / (SCATTER_MAX_SLOPE[SCATTER_KIND_ROCK] ?? 1));
-    factor *= 0.35 + 0.65 * slopeT;
-    factor *= 0.55 + 0.45 * smoothstep(400, 2_000, sea);
+    // Flats still get stones. Slope and altitude only pile on more.
+    factor *= 0.72 + 0.28 * slopeT;
+    factor *= 0.85 + 0.15 * smoothstep(400, 2_000, sea);
   } else if (family === SCATTER_FAMILY_SCRUB) {
     factor *= 1.05 - 0.5 * smoothstep(0.15, 0.6, moisture);
   } else if (kind === SCATTER_KIND_GRASS) {
@@ -499,18 +518,18 @@ function setWeight(id: BiomeId, tree: number, shrub: number, grass: number, rock
 }
 
 setWeight("ocean", 0, 0, 0, 0);
-setWeight("ice_cap", 0, 0, 0, 0.12);
-setWeight("tundra", 0.05, 0.72, 0.18, 0.62);
-setWeight("boreal_forest", 0.92, 0.4, 0.28, 0.22);
-setWeight("temperate_forest", 1, 0.55, 0.62, 0.12);
-setWeight("grassland", 0.08, 0.28, 1, 0.1);
-setWeight("savanna", 0.22, 0.4, 0.72, 0.16);
-setWeight("desert", 0, 0.88, 0.04, 0.75);
-setWeight("tropical_rainforest", 1, 0.6, 0.7, 0.06);
-setWeight("alpine", 0.06, 0.22, 0.08, 0.9);
-setWeight("wetland", 0.2, 0.55, 0.85, 0.02);
-setWeight("bare_rock", 0, 0.04, 0, 1);
-setWeight("beach", 0, 0.04, 0.12, 0.18);
+setWeight("ice_cap", 0, 0, 0, 0.35);
+setWeight("tundra", 0.03, 0.16, 0.08, 0.75);
+setWeight("boreal_forest", 0.48, 0.12, 0.08, 0.5);
+setWeight("temperate_forest", 0.52, 0.12, 0.1, 0.48);
+setWeight("grassland", 0.02, 0.06, 0.18, 0.62);
+setWeight("savanna", 0.06, 0.1, 0.12, 0.55);
+setWeight("desert", 0, 0.07, 0.01, 0.88);
+setWeight("tropical_rainforest", 0.62, 0.14, 0.12, 0.42);
+setWeight("alpine", 0.03, 0.1, 0.04, 0.85);
+setWeight("wetland", 0.08, 0.2, 0.28, 0.22);
+setWeight("bare_rock", 0, 0.02, 0, 0.95);
+setWeight("beach", 0, 0.02, 0.06, 0.35);
 
 function biomeWeight(biome: number, kind: number): number {
   if (biome < 0 || biome >= BIOME_COUNT || kind < 0 || kind >= SCATTER_KIND_COUNT) return 0;
@@ -529,26 +548,19 @@ const MATERIAL_ROCK = [
   [150, 168, 176],
 ] as const;
 
-function instanceColor(
-  kind: number,
-  family: number,
-  material: number,
-  tint: number,
-): [number, number, number] {
-  let rgb: readonly [number, number, number] = [120, 140, 90];
+function instanceColor(kind: number, material: number, tint: number): [number, number, number] {
   if (kind === SCATTER_KIND_ROCK) {
-    rgb = MATERIAL_ROCK[material] ?? MATERIAL_ROCK[0];
-  } else if (family === SCATTER_FAMILY_CONIFER) rgb = [28, 72, 44];
-  else if (family === SCATTER_FAMILY_BROADLEAF) rgb = [46, 118, 42];
-  else if (family === SCATTER_FAMILY_SAVANNA) rgb = [112, 128, 48];
-  else if (family === SCATTER_FAMILY_SCRUB) rgb = [148, 124, 64];
-  else if (family === SCATTER_FAMILY_SHRUB) rgb = [64, 120, 52];
-  else if (family === SCATTER_FAMILY_TUNDRA) rgb = [118, 126, 96];
-  else if (family === SCATTER_FAMILY_GRASS) rgb = [150, 158, 62];
-  const scale = 0.86 + tint * 0.28;
-  return [
-    Math.round(clamp(rgb[0] * scale, 0, 255)),
-    Math.round(clamp(rgb[1] * scale, 0, 255)),
-    Math.round(clamp(rgb[2] * scale, 0, 255)),
-  ];
+    const rgb = MATERIAL_ROCK[material] ?? MATERIAL_ROCK[0];
+    const scale = 0.86 + tint * 0.28;
+    return [
+      Math.round(clamp(rgb[0] * scale, 0, 255)),
+      Math.round(clamp(rgb[1] * scale, 0, 255)),
+      Math.round(clamp(rgb[2] * scale, 0, 255)),
+    ];
+  }
+  // The mesh already has its species color. A green multiplier here would
+  // crush that albedo to black.
+  const lift = 0.86 + tint * 0.14;
+  const byte = Math.round(clamp(lift, 0, 1) * 255);
+  return [byte, byte, byte];
 }

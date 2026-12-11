@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildPlanetMesh, spherifyCube } from "./cubeSphere";
+import { hydrologyBake } from "./hydrology/bake";
 import { colorForChannel, DEBUG_CHANNEL_REGISTRY, isDebugChannelId } from "./debugChannels";
 import {
   createPlanet,
@@ -96,9 +97,9 @@ describe("sample(dir)", () => {
     expect(createPlanet(defaultPlanetParams()).sample({ x: 0.2, y: -0.4, z: 0.5 }))
       .toMatchInlineSnapshot(`
         {
-          "accumulation": 39946.14453125,
-          "biomeId": 11,
-          "biomeWeight": 1,
+          "accumulation": 111292.703125,
+          "biomeId": 8,
+          "biomeWeight": 0.35,
           "boundary": 4,
           "boundaryDistance": 0.0757851783931255,
           "carve": 0,
@@ -110,20 +111,20 @@ describe("sample(dir)", () => {
           "flowY": 0.6958609531266455,
           "flowZ": 0.2743583221410073,
           "glacier": 0,
-          "height": 191.5180687648201,
+          "height": 126.62136252397727,
           "hotspot": 0,
           "lakeLevel": 0,
           "lakeMask": 0,
-          "materialId": 1,
-          "moisture": 0.31171497055329345,
+          "materialId": 2,
+          "moisture": 0.4899478867650026,
           "oceanDistance": 3436.116796875005,
           "plateId": 7,
-          "rainfall": 0.08791220800849238,
+          "rainfall": 0.22047655072063183,
           "riverMask": 0,
           "riverWidth": 0,
-          "seaRelativeHeight": 191.5180687648201,
-          "secondaryBiomeId": 5,
-          "temperature": 15.980987712788192,
+          "seaRelativeHeight": 126.62136252397727,
+          "secondaryBiomeId": 4,
+          "temperature": 19.978411052804354,
           "uplift": -44.04867946624756,
           "waterLevel": NaN,
           "windX": -0.9258295834048063,
@@ -185,11 +186,18 @@ describe("sample(dir)", () => {
 
   it("scales height with relief and follows layer scale and octaves", () => {
     const dir = { x: 0.3, y: 0.5, z: -0.2 };
-    const full = createPlanet(defaultPlanetParams()).sample(dir).height;
+    const full = createPlanet(withParams({ amplitude: 4_000 })).sample(dir).height;
     const half = createPlanet(withParams({ amplitude: 2_000 })).sample(dir).height;
     const shelf = createPlanet(withParams({ amplitude: 0 })).sample(dir).height;
     expect((half - shelf) * 2).toBeCloseTo(full - shelf, 6);
-    expect(createPlanet(withParams({ radius: 8_000 })).sample(dir).height).toBe(full);
+    // Reference meters on the plate bake, scaled when the surface is built.
+    const small = createPlanet(
+      withParams({ amplitude: 0, riverDensity: 0, carvingStrength: 0, radius: 10_000 }),
+    ).sample(dir).height;
+    const large = createPlanet(
+      withParams({ amplitude: 0, riverDensity: 0, carvingStrength: 0 }),
+    ).sample(dir).height;
+    expect(small).toBeCloseTo(large * (10_000 / 50_000), 4);
 
     const defaults = DIRECTIONS.map(
       (direction) => createPlanet(defaultPlanetParams()).sample(direction).height,
@@ -409,8 +417,19 @@ describe("planet mesh", () => {
     const slope = buildPlanetMesh(createPlanet(defaultPlanetParams()), "slope", 2);
 
     expect(taller.positions).not.toEqual(base.positions);
-    // Sea level moves the ocean mask, so the baked rivers and valleys move with it.
-    expect(flooded.positions).not.toEqual(base.positions);
+    // A flooded world has no land to drain, so the carved network disappears.
+    // The channel is narrower than a two-segment vertex, which is why the
+    // coarse mesh positions can match even while the bake does not.
+    const dryHydro = hydrologyBake(defaultPlanetParams());
+    const wetHydro = hydrologyBake(withParams({ seaLevel: 8_000 }));
+    let dryCut = 0;
+    let wetCut = 0;
+    for (let index = 0; index < dryHydro.grid.depth.length; index++) {
+      dryCut += dryHydro.grid.depth[index] ?? 0;
+      wetCut += wetHydro.grid.depth[index] ?? 0;
+    }
+    expect(dryCut).toBeGreaterThan(0);
+    expect(wetCut).toBeLessThan(dryCut);
     expect(flooded.colors).not.toEqual(base.colors);
     expect(height.positions).toEqual(base.positions);
     expect(slope.positions).toEqual(base.positions);

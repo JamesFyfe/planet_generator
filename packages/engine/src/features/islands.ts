@@ -4,6 +4,7 @@ import { CLIMATE_BAKE_RESOLUTION, climateCellCount, climateCellDirection } from 
 import type { Vec3 } from "../noise/domainWarp";
 import type { PlanetParams } from "../params";
 import { normalizeSeed } from "../prng";
+import { effectiveSeaLevel, reliefScale } from "../relief";
 import { getGlobalBake } from "../tectonics/bake";
 import {
   BoundaryKind,
@@ -235,7 +236,11 @@ function generateCoasts(params: PlanetParams): FeatureIndex {
     if (stamps.length >= STAMP_CAP) break;
     const direction = climateCellDirection(cell, CLIMATE_BAKE_RESOLUTION);
     const tectonic = bake.sample(direction);
-    if (tectonic.crust !== CrustKind.oceanic || tectonic.height >= params.seaLevel) continue;
+    if (
+      tectonic.crust !== CrustKind.oceanic ||
+      tectonic.height * reliefScale(radius) >= effectiveSeaLevel(params)
+    )
+      continue;
 
     if (
       wantShelf &&
@@ -293,7 +298,11 @@ function generateCoasts(params: PlanetParams): FeatureIndex {
       if (stamps.length >= STAMP_CAP) break;
       const plate = assignPlate(model.plates, hotspot.site, model.warpSeed, model.warpAmount);
       const tectonic = bake.sample(hotspot.site);
-      if (plate.crust !== CrustKind.oceanic || tectonic.height >= params.seaLevel) continue;
+      if (
+        plate.crust !== CrustKind.oceanic ||
+        tectonic.height * reliefScale(radius) >= effectiveSeaLevel(params)
+      )
+        continue;
       if (tooClose(stamps, hotspot.site, hotspot.radius * 0.8, IslandKind.hotspot)) continue;
       id = placeCluster(
         stamps,
@@ -342,15 +351,15 @@ export function coastLift(
     if (coast.kind === IslandKind.shelf) {
       const weight = shelfProfile(u);
       if (!(weight > 0)) continue;
-      const target = params.seaLevel - coast.relief;
+      const target = effectiveSeaLevel(params) - coast.relief * reliefScale(params.radius);
       const lift = Math.max(0, target - height) * weight;
       if (lift > shelfLift) shelfLift = lift;
       continue;
     }
-    if (height >= params.seaLevel) continue;
+    if (height >= effectiveSeaLevel(params)) continue;
     const weight = islandProfile(u);
     if (!(weight > 0)) continue;
-    const peak = params.seaLevel + coast.relief;
+    const peak = effectiveSeaLevel(params) + coast.relief * reliefScale(params.radius);
     const lift = Math.max(0, peak - height) * weight;
     if (lift > islandLift) islandLift = lift;
   }

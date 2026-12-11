@@ -3,6 +3,7 @@ import type { CubeFaceIndex } from "./cubeSphere";
 import { applyFeatureSurface, prepareChunkFeatures } from "./features/compose";
 import type { Vec3 } from "./noise/domainWarp";
 import type { PlanetParams } from "./params";
+import { reliefScale } from "./relief";
 import { sampleClimate } from "./climate/bake";
 import { iceMaterial } from "./hydrology/bake";
 import { sampleDirection } from "./sample";
@@ -161,8 +162,10 @@ function readVec3(buffer: Float64Array, index: number): Vec3 {
  * skirt out through the far side of the planet.
  */
 function skirtDepth(params: PlanetParams, edgeLength: number): number {
+  const vertical = reliefScale(params.radius);
   const gradient =
     (Math.abs(params.amplitude) * terrainSkirtFrequency(params) + tectonicReliefMeters(params)) *
+    vertical *
     (edgeLength / params.radius);
   let depth = Math.max(edgeLength * 0.025, gradient * 2);
   if (params.craterDensity > 0 && params.craterDepthRatio > 0) {
@@ -172,11 +175,11 @@ function skirtDepth(params: PlanetParams, edgeLength: number): number {
   }
   if (params.canyonCount > 0 && params.canyonDepth > 0) {
     const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
-    depth = Math.max(depth, Math.min(params.canyonDepth * 0.5, gridStep * 3));
+    depth = Math.max(depth, Math.min(params.canyonDepth * vertical * 0.5, gridStep * 3));
   }
   if (params.riverDensity > 0 && params.carvingStrength > 0 && params.atmosphereDensity > 0) {
     const gridStep = edgeLength / (CHUNK_GRID_SIZE - 1);
-    depth = Math.max(depth, Math.min(params.carvingStrength, gridStep * 4));
+    depth = Math.max(depth, Math.min(params.carvingStrength * vertical, gridStep * 4));
   }
   return Math.min(depth, edgeLength * 0.25);
 }

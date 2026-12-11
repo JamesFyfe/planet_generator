@@ -269,3 +269,47 @@ Screenshots, seed 1, weather clock frozen at the searched state so daylight does
 **Known issues.** Those tufts and the scatter grass can both show on a vegetated biome. The cloud shell's storm noise is still value noise, so an overhead cell only approximates the storm under the camera. A climate cube-face seam can still step the weather. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons. The camera-local tufts can go once scatter grass is the only vegetation.
+
+## 2026-12-11 — Greener climate and radius-scaled relief
+
+**Changed.** The radius slider is 5 km–50 km (default still 50 km). The build plan's 500 km ceiling is deferred. Shelf, basin, the relief slider, sea level, and river carving are meters on a 50 km planet and scale with `radius / 50 km`. The tectonic cubemap stays in those reference meters, so dragging radius does not rebake it. Default shelf is 700 m (was 2,000) and default relief is 1,200 m (was 4,000). Presets that used the old shelf were retuned so an archipelago still floods and highlands stay high. At 50 km the silhouette is rolling continents. At 8 km the same geography is a tenth of the height, so a small planet is not a crumpled ball.
+
+Climate classifies on the moisture that arrived plus the rain that fell, then dries subtropical interiors. Coasts stay wet. Poles stay cold enough for ice, and cold land gets a moisture floor so they snow instead of turning to sand. Cold-dry land is grassland. Desert is only the warm dry bin. Glacier ice starts below freezing, and the terrain shader whitens crests rather than every high shelf. On the seed-1 climate grid, forest is more than a fifth of land, verdant cover (forest, grassland, savanna) is more than 45%, desert stays under 22%, and ice stays between 4% and 28%.
+
+Screenshots, clouds off: `docs/screenshots/relief/`. Seed 1 at 50 km (`seed-1-orbit-terrain.png`, `seed-1-orbit-biome.png`) and at 8 km (`seed-1-small-orbit-terrain.png`, `seed-1-small-orbit-biome.png`). Seeds 7 and 42 from the fixed orbit (`seed-7-orbit-terrain.png`, `seed-42-orbit-terrain.png`, `seed-42-orbit-biome.png`). Seed 1 on foot in temperate forest, rainforest, and grassland.
+
+**Unfinished.** Radius above 50 km. Canyon width and dune wavelength are still absolute meters, so they cover a larger angle on a small planet. Alpine still starts at 1,800 m, which is near the new peaks at 50 km and above every peak at 5 km.
+
+**Known issues.** The fixed orbit on seed 42 looks at open ocean; the land is a thin limb. `landOnBiome` still prefers sites between 40 m and 1,400 m, which is why the ground shots are the flattest forest and grassland. Dune LOD fade follows each chunk's grid step, so a shared edge on a crest can differ by a few centimeters. A nonzero sea level scales with radius, so the flood fraction stays put; sea level 0 does not move the coast.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons. Raising the radius ceiling needs the feature widths in angular terms, not only the vertical scale.
+
+## 2026-12-11 — Textured vegetation and a longer draw distance
+
+**Changed.** Scatter meshes are sixteen CC0 models from Quaternius's Ultimate Nature pack (two variants for each family: broadleaf, pine, palm, cactus, bush, tundra plant, grass, rock). Credits are in `packages/renderer/assets/vegetation/CREDITS.md`. The close LOD is the mesh. The middle LOD is a crossed card, and the far LOD is a camera-facing billboard. Both cards use one baked albedo of that mesh, so the mip chain is the distance texture. Tree billboards reach the draw radius. Grass cards reach about 900 m instead of 110 m. The default scatter radius is 1,600 m. New chunks are no longer scaled up from zero. Plant instance colors are a brightness, not a second green, so they do not crush the model albedo. Rocks still take the ground tint.
+
+The weather layer no longer draws the camera-following grass tufts. Scatter grass is the only grass.
+
+Screenshots, seed 1, quality high, clouds off: `docs/screenshots/vegetation/seed-1-grassland.png`, `seed-1-desert.png`, `seed-1-tundra.png`, and `seed-1-forest-far.png` (about 27 m up, so the stand reads past the near ground). The ground forest frame is `seed-1-forest.png`; on seed 1 that landing looks across a drop, so the canopy is the aerial frame.
+
+Wind sway is a fraction of the model height. The meshes are already in meters, and the old 0.95 grass value was bending a 0.7 m tuft over by about a meter.
+
+**Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope. The billboard is a single front view, so a side-on card is the front silhouette turned edgewise until the crossed pair takes over.
+
+**Known issues.** A chunk split still replaces that tile's instances, because placement is per chunk. Vegetation density still rebuilds chunks. The cloud shell's storm noise is still value noise. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-11 — Thinner scatter, stable across LOD
+
+**Changed.** Plants are placed on a cube-face lattice hashed by seed, face, and cell. A parent chunk and the child that contains a plant share yaw, scale, and kind, so a terrain split does not invent a new set in front of the camera. Chunks coarser than 13 m (LOD 7 and below on the default planet) carry no instances. The terrain shader darkens forest, grassland, wetland, savanna, and tundra on those meshes, and again past the distance where the cards fade, so far cover is a darker green instead of a wall of billboards.
+
+Spacing is wider. Forests stay a stand. Grass and shrubs stop a few hundred meters out. Desert cactus is a rare shrub. Rocks are closer together, the default rock density is 1.15, and rock cards reach farther than the grass. The aurora default was 0 in this working tree and failed the pole test; it is 0.8 again, matching the architecture note.
+
+Screenshots, seed 1, quality high, clouds off: `docs/screenshots/vegetation/seed-1-forest.png`, `seed-1-grassland.png`, `seed-1-desert.png`, `seed-1-tundra.png`, and `seed-1-forest-canopy.png` (about 1.6 km up, temperate forest, no tree cards).
+
+**Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope.
+
+**Known issues.** A plant can still appear or vanish at a split where the coarse and fine grids disagree on slope or biome. `landOnBiome` on seed 1 still looks across a drop, so the ground frames show the far stand more than the floor underfoot. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.

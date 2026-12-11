@@ -3,6 +3,7 @@ import {
   chunkAcceptsScatter,
   colorChunk,
   createPlanet,
+  effectiveSeaLevel,
   debugChannelMeta,
   scatterFromChunk,
 } from "@planet/engine";
@@ -22,7 +23,8 @@ export function buildChunkPayload(
   const started = performance.now();
   const planet = createPlanet(params);
   const data = planet.buildChunk(request);
-  const scatter = chunkAcceptsScatter(params, request) ? scatterFromChunk(data, params) : null;
+  const acceptsScatter = chunkAcceptsScatter(params, request);
+  const scatter = acceptsScatter ? scatterFromChunk(data, params) : null;
   return {
     request,
     positions: data.positions,
@@ -39,11 +41,12 @@ export function buildChunkPayload(
     waterLevel: data.waterLevel,
     gridSize: CHUNK_GRID_SIZE,
     planetRadius: planet.params.radius,
-    seaLevel: planet.params.seaLevel,
+    seaLevel: effectiveSeaLevel(planet.params),
     origin: data.origin,
     boundingRadius: data.boundingRadius,
     lit: debugChannelMeta(channel).lit,
     generateMs: performance.now() - started,
+    scatterCanopy: !acceptsScatter && params.vegetationDensity > 0 ? 1 : 0,
     scatterCount: scatter?.count ?? 0,
     scatterPositions: scatter && scatter.count > 0 ? scatter.positions : undefined,
     scatterYaw: scatter && scatter.count > 0 ? scatter.yaw : undefined,

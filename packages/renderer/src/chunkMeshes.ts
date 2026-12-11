@@ -54,6 +54,11 @@ export interface ChunkMeshPayload {
   gridSize?: number;
   planetRadius?: number;
   seaLevel?: number;
+  /**
+   * 1 when this chunk is too coarse for instances and vegetation is on.
+   * The terrain shader darkens forest and grassland so the canopy is still there.
+   */
+  scatterCanopy?: number;
   /** Instances placed for this chunk. Empty when the grid is too coarse. */
   scatterCount?: number;
   scatterPositions?: Float32Array;
@@ -89,6 +94,10 @@ export interface ChunkMeshFrame {
   snowCover?: number;
   /** Close-range normal and albedo strength. 0 disables the detail. */
   surfaceDetail?: number;
+  /** Meters. Distant vegetated ground darkens out to this distance. */
+  scatterRadius?: number;
+  /** 0 skips the canopy tint. Vegetation density drives this. */
+  canopyStrength?: number;
 }
 
 export interface ChunkMeshStats {
@@ -285,6 +294,10 @@ export function createChunkMeshManager(
       "riverMask",
       new BufferAttribute(payload.riverMask ?? new Float32Array(vertexCount), 1),
     );
+    geometry.setAttribute(
+      "canopy",
+      new BufferAttribute(new Float32Array(vertexCount).fill(payload.scatterCanopy ?? 0), 1),
+    );
     const mesh = new Mesh(
       geometry,
       shaded ? terrain.material : payload.lit ? litMaterial : unlitMaterial,
@@ -352,6 +365,12 @@ export function createChunkMeshManager(
       if (next.snowCover !== undefined) terrain.uniforms.uSnowCover.value = next.snowCover;
       if (next.surfaceDetail !== undefined) {
         terrain.uniforms.uSurfaceDetail.value = next.surfaceDetail;
+      }
+      if (next.scatterRadius !== undefined) {
+        terrain.uniforms.uScatterRadius.value = next.scatterRadius;
+      }
+      if (next.canopyStrength !== undefined) {
+        terrain.uniforms.uCanopyStrength.value = next.canopyStrength;
       }
       if (next.cacheKey !== cacheKey) {
         generation += 1;

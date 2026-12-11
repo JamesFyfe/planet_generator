@@ -45,7 +45,7 @@ export const PLANET_PRESETS = [
     label: "Highlands",
     summary: "Broad land and higher ranges, with little open ocean.",
     values: presetValues({
-      amplitude: 7_000,
+      amplitude: 2_600,
       seaLevel: -600,
       continentScale: 1.1,
       continentStrength: 0.46,
@@ -70,8 +70,8 @@ export const PLANET_PRESETS = [
     label: "Archipelago",
     summary: "Flooded shelves, many small plates, and short island peaks.",
     values: presetValues({
-      amplitude: 2_800,
-      seaLevel: 1_400,
+      amplitude: 1_500,
+      seaLevel: 520,
       continentScale: 2.4,
       continentOctaves: 5,
       continentStrength: 0.62,
@@ -186,7 +186,7 @@ export const PLANET_PRESETS = [
     label: "Canyonlands",
     summary: "Dry plateaus cut by long erosional scars and rift valleys.",
     values: presetValues({
-      amplitude: 4_500,
+      amplitude: 2_000,
       seaLevel: -400,
       continentStrength: 0.4,
       mountainStrength: 0.22,
@@ -221,7 +221,7 @@ export const PLANET_PRESETS = [
     label: "Dune seas",
     summary: "Arid continents, wind-aligned dunes, salt pans, shallow shelves, and island arcs.",
     values: presetValues({
-      amplitude: 3_200,
+      amplitude: 1_500,
       seaLevel: -250,
       continentStrength: 0.34,
       mountainStrength: 0.16,

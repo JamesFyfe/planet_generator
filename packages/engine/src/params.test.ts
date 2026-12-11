@@ -141,7 +141,7 @@ describe("planet parameter registry", () => {
   it("uses meters for the radius default from the build plan", () => {
     expect(paramMeta("radius")).toMatchObject({
       min: 5_000,
-      max: 500_000,
+      max: 50_000,
       default: 50_000,
     });
   });
@@ -157,7 +157,7 @@ describe("planet parameter registry", () => {
 
   it("clamps out-of-range values and replaces non-finite ones", () => {
     expect(clampPlanetParam("radius", 1)).toBe(5_000);
-    expect(clampPlanetParam("radius", 9_000_000)).toBe(500_000);
+    expect(clampPlanetParam("radius", 9_000_000)).toBe(50_000);
     expect(clampPlanetParam("continentScale", 2.5)).toBe(2.5);
     expect(clampPlanetParam("seed", Number.NaN)).toBe(1);
     expect(clampPlanetParam("amplitude", -10)).toBe(0);

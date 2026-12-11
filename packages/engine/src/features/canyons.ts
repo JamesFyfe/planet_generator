@@ -6,6 +6,7 @@ import { domainWarp } from "../noise/domainWarp";
 import { ridgedMultifractal } from "../noise/fractal";
 import type { PlanetParams } from "../params";
 import { normalizeSeed } from "../prng";
+import { effectiveSeaLevel, reliefScale } from "../relief";
 import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
 import { BoundaryKind, findNeighborhood, warpDirection, writeBoundary } from "../tectonics/plates";
@@ -112,7 +113,7 @@ export interface CanyonShape {
  * the shelf, and it stops at this elevation so the ocean is left alone.
  */
 export function canyonMinFloor(params: PlanetParams): number {
-  return params.seaLevel;
+  return effectiveSeaLevel(params);
 }
 
 /** 0 at both ends, 1 in the middle, flat derivative at the ends and the middle. */
@@ -345,7 +346,7 @@ export function applyCanyonList(
   const floor = canyonMinFloor(context.params);
   if (!(height > floor)) return height;
   const radius = context.params.radius;
-  const limit = Math.max(0, context.params.canyonDepth);
+  const limit = Math.max(0, context.params.canyonDepth) * reliefScale(context.params.radius);
   let cut = 0;
   for (const segment of segments) {
     const hit = hitSegment(segment, direction, radius, context.gridStepMeters);
@@ -682,14 +683,20 @@ function fibonacci(index: number, count: number, spin: number): Vec3 {
 
 function landSampler(params: PlanetParams): (direction: Vec3) => number {
   const bake = getGlobalBake(params);
-  return (direction) => bake.sample(direction).height + terrainHeight(params, direction);
+  const vertical = reliefScale(params.radius);
+  return (direction) => bake.sample(direction).height * vertical + terrainHeight(params, direction);
 }
 
-function suitable(seaRelative: number, moisture: number, rifted: boolean): boolean {
-  if (!(seaRelative > 80)) return false;
+function suitable(
+  seaRelative: number,
+  moisture: number,
+  rifted: boolean,
+  vertical: number,
+): boolean {
+  if (!(seaRelative > 80 * vertical)) return false;
   if (rifted) return true;
   if (moisture < 0.46) return true;
-  return seaRelative > 420 && moisture < 0.64;
+  return seaRelative > 420 * vertical && moisture < 0.64;
 }
 
 function placeTectonic(
@@ -702,8 +709,8 @@ function placeTectonic(
   starts: Vec3[],
 ): void {
   if (budget <= 0) return;
-  const sea = params.seaLevel;
-  const above = (direction: Vec3) => heightAt(direction) > sea + 70;
+  const sea = effectiveSeaLevel(params);
+  const above = (direction: Vec3) => heightAt(direction) > sea + 70 * reliefScale(params.radius);
   const spacing = Math.max(params.canyonWidth * 4, params.canyonMaxLength * 0.35) / params.radius;
   const meander = clamp(params.canyonMeander, 0, 1) * 0.35;
   const widthRad = params.radius > 0 ? params.canyonWidth / params.radius : 0;
@@ -771,33 +778,34 @@ function placeErosional(
   starts: Vec3[],
 ): void {
   if (budget <= 0) return;
-  const sea = params.seaLevel;
-  const above = (direction: Vec3) => heightAt(direction) > sea + 50;
+  const sea = effectiveSeaLevel(params);
+  const above = (direction: Vec3) => heightAt(direction) > sea + 50 * reliefScale(params.radius);
   const separation = Math.max(params.canyonWidth * 3.5, 6_000) / Math.max(params.radius, 1);
   const meander = clamp(params.canyonMeander, 0, 1);
   const spin = hashUnit(seed, 4) * Math.PI * 2;
   const candidates: { direction: Vec3; score: number; strict: boolean }[] = [];
   const count = 96;
+  const vertical = reliefScale(params.radius);
   for (let i = 0; i < count; i++) {
     const direction = fibonacci(i, count, spin);
     const height = heightAt(direction);
     const seaRelative = height - sea;
-    if (!(seaRelative > 80)) continue;
+    if (!(seaRelative > 80 * vertical)) continue;
     const climate = sampleClimate(params, direction, seaRelative);
     const site = classify(model, direction);
     const rifted = Boolean(
       site && site.kind === BoundaryKind.rift && site.distance < 0.16 && site.strength > 0.12,
     );
-    let score = seaRelative / 1_200;
+    let score = seaRelative / (1_200 * vertical);
     if (climate.moisture < 0.35) score += 3;
     else if (climate.moisture < 0.5) score += 1.1;
     else score -= 0.35;
-    if (seaRelative > 500) score += 1.4;
+    if (seaRelative > 500 * vertical) score += 1.4;
     if (rifted) score += 1.6;
     candidates.push({
       direction,
       score,
-      strict: suitable(seaRelative, climate.moisture, rifted),
+      strict: suitable(seaRelative, climate.moisture, rifted, vertical),
     });
   }
   candidates.sort((a, b) => b.score - a.score || a.direction.x - b.direction.x);
@@ -834,7 +842,7 @@ function placeErosional(
 function buildIndex(params: PlanetParams, drafts: readonly Draft[]): FeatureIndex {
   const seed = (normalizeSeed(params.seed) ^ CANYON_SALT) >>> 0;
   const steepness = clamp(params.canyonWallSteepness, 0, 1);
-  const depthLimit = Math.max(0, params.canyonDepth);
+  const depthLimit = Math.max(0, params.canyonDepth) * reliefScale(params.radius);
   const width = Math.max(0, params.canyonWidth);
   const stamps: CanyonSegment[] = [];
   for (let canyonId = 0; canyonId < drafts.length; canyonId++) {

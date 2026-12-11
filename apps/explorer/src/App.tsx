@@ -9,7 +9,7 @@ import { SettingsBar } from "./SettingsBar";
 import { TimeControl } from "./TimeControl";
 
 // The default number box is 38px, which clips to four digits. Seed goes to
-// 1_000_000 and radius to 500_000, so the box has to hold seven digits.
+// 1_000_000 and radius to 50_000, so the box has to hold seven digits.
 // The panel is a little wider so labels such as "Noise scale" are not cut off.
 const panelTheme = {
   sizes: {

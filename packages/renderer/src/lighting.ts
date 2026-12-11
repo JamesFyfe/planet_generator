@@ -1,3 +1,4 @@
+import { effectiveSeaLevel } from "@planet/engine";
 import type { PlanetParams, Vec3 } from "@planet/engine";
 
 /** Slider coefficients are stored in 1e-6 / m so the panel can show whole numbers. */
@@ -11,7 +12,7 @@ export function isAtmosphereEnabled(params: PlanetParams): boolean {
 
 /** Sea-level sphere and the outer scattering shell, both in meters. */
 export function atmosphereRadii(params: PlanetParams): { inner: number; outer: number } {
-  const inner = Math.max(params.radius + params.seaLevel, 1);
+  const inner = Math.max(params.radius + effectiveSeaLevel(params), 1);
   return { inner, outer: inner + Math.max(params.atmosphereThickness, 0) };
 }
 
@@ -20,7 +21,7 @@ export function atmosphereRadii(params: PlanetParams): { inner: number; outer: n
  * and just above the sea when the shell thickness is zero.
  */
 export function cloudShellRadius(params: PlanetParams): number {
-  const sea = params.radius + params.seaLevel;
+  const sea = params.radius + effectiveSeaLevel(params);
   const lift =
     params.atmosphereThickness > 0
       ? params.atmosphereThickness * 0.42

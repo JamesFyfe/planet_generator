@@ -9,13 +9,14 @@ import { clamp } from "../vec3";
 export const LAPSE_RATE_C_PER_M = 0.0065;
 
 /** Sea-level equator at insolation 1, default atmosphere, before latitude loss. */
-const EQUATOR_SEA_LEVEL_C = 29;
+const EQUATOR_SEA_LEVEL_C = 30;
 
 /**
  * Equator-to-pole drop at zero tilt. Combined with the latitude factor this
- * puts default poles under the ice bin and the equator in the tropical bins.
+ * keeps default poles under the ice bin and leaves the mid-latitudes above
+ * freezing, so the green belt is not a thin strip between tundra and desert.
  */
-const POLE_DROP_C = 64;
+const POLE_DROP_C = 50;
 
 /** °C gained when the fourth-root insolation factor moves by 1. */
 const STAR_SENSITIVITY_C = 56;
@@ -41,6 +42,17 @@ export function latitudeInsolation(latitude: number, tiltRadians: number): numbe
   const spread = Math.sin(clamp(tiltRadians, 0, Math.PI / 2));
   const polar = spread * spread;
   return daylight * (1 - 0.25 * polar) + (1 - daylight) * polar * 0.55;
+}
+
+/**
+ * 1 in the subtropical highs, near 0 at the equator and in the mid-latitude
+ * storm track. Horse latitudes dry a continental interior; a windward coast
+ * still receives ocean air.
+ */
+export function subtropicalDryness(latitude: number): number {
+  const degrees = Math.abs(latitude) * (180 / Math.PI);
+  const offset = degrees - 28;
+  return Math.exp(-(offset * offset) / (2 * 7.5 * 7.5));
 }
 
 export function greenhouseOffsetC(atmosphereDensity: number): number {

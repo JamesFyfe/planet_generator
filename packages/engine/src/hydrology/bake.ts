@@ -11,6 +11,7 @@ import { seaLevelTemperatureC, surfaceTemperatureC } from "../climate/temperatur
 import { simplex3 } from "../noise";
 import type { Vec3 } from "../noise/domainWarp";
 import { PLANET_PARAM_REGISTRY, type PlanetParams } from "../params";
+import { effectiveSeaLevel, reliefScale } from "../relief";
 import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
 import { add, angularDistance, clamp, cross, dot, normalize, scale, sub } from "../vec3";
@@ -116,6 +117,8 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
   const count = climateCellCount(resolution);
   const plates = getGlobalBake(params);
   const climate = climateBake(params);
+  const vertical = reliefScale(params.radius);
+  const sea = effectiveSeaLevel(params);
   const height = new Float32Array(count);
   const surface = new Float32Array(count);
   const rainfall = new Float32Array(count);
@@ -128,7 +131,7 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
     direction[offset] = dir.x;
     direction[offset + 1] = dir.y;
     direction[offset + 2] = dir.z;
-    const macro = plates.sample(dir).height;
+    const macro = plates.sample(dir).height * vertical;
     // Rivers stay on the shelf. The shelf is smooth enough to gather a
     // catchment. Lakes also have to be holes in the terrain the mesh draws,
     // or a shelf pit is water on a mountain.
@@ -138,7 +141,7 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
     rainfall[index] = Math.max(0, bilinearScalar(climate.rainfall, sample));
     moisture[index] = clamp(bilinearScalar(climate.moisture, sample), 0, 1);
     const seaTemperature = seaLevelTemperatureC(params, dir);
-    temperature[index] = surfaceTemperatureC(seaTemperature, macro - params.seaLevel);
+    temperature[index] = surfaceTemperatureC(seaTemperature, macro - sea);
   }
   const grid = simulateHydrology({
     resolution,
@@ -147,12 +150,12 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
     rainfall,
     temperature,
     moisture,
-    seaLevel: params.seaLevel,
+    seaLevel: sea,
     radius: params.radius,
     riverDensity: params.riverDensity,
     rainfallScale: params.rainfallScale,
     lakeSizeThreshold: params.lakeSizeThreshold,
-    carvingStrength: params.carvingStrength,
+    carvingStrength: params.carvingStrength * vertical,
     glacierExtent: params.glacierExtent,
   });
   return {
@@ -161,7 +164,7 @@ export function createHydrologyBake(params: PlanetParams): HydrologyBake {
     direction,
     macroHeight: height,
     radius: params.radius,
-    seaLevel: params.seaLevel,
+    seaLevel: sea,
     seed: params.seed,
     buildMs: performance.now() - started,
   };

@@ -14,4 +14,14 @@ describe("scatter LOD bands", () => {
       expect(billboard.out1).toBeGreaterThan(billboard.in0);
     }
   });
+
+  it("keeps tree billboards out past the near ground and inside the canopy fade", () => {
+    const [full, , billboard] = scatterLodBands(SCATTER_KIND_TREE, 1_600, 1);
+    expect(billboard.out1).toBeGreaterThan(800);
+    expect(billboard.out1).toBeLessThan(1_200);
+    expect(full.out1).toBeLessThan(150);
+    const grass = scatterLodBands(SCATTER_KIND_GRASS, 1_600, 1);
+    expect(grass[2].out1).toBeGreaterThan(200);
+    expect(grass[2].out1).toBeLessThan(400);
+  });
 });

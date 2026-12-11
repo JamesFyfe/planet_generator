@@ -3,7 +3,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  DoubleSide,
   Line,
   LineBasicMaterial,
   Mesh,
@@ -14,7 +13,7 @@ import {
   Vector3,
 } from "three";
 import type { Group } from "three";
-import type { PlanetLayer, PlanetRenderState, WeatherView } from "./types";
+import type { PlanetLayer, PlanetRenderState } from "./types";
 
 const PARTICLE_COUNT = 1800;
 
@@ -88,33 +87,6 @@ const PARTICLE_FRAGMENT = /* glsl */ `
   }
 `;
 
-const GRASS_VERTEX = /* glsl */ `
-  attribute float aPhase;
-  uniform float uTime;
-  uniform vec3 uWind;
-  uniform float uSway;
-  uniform vec3 uColor;
-  varying vec3 vColor;
-  varying float vShade;
-
-  void main() {
-    float height = uv.y;
-    vec3 swayed = position + uWind * sin(uTime * (1.4 + uSway) + aPhase) * height * uSway;
-    vColor = uColor;
-    vShade = 0.55 + 0.45 * height;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(swayed, 1.0);
-  }
-`;
-
-const GRASS_FRAGMENT = /* glsl */ `
-  varying vec3 vColor;
-  varying float vShade;
-
-  void main() {
-    gl_FragColor = vec4(vColor * vShade, 0.92);
-  }
-`;
-
 const FLASH_VERTEX = /* glsl */ `
   void main() {
     gl_Position = vec4(position.xy, 0.0, 1.0);
@@ -143,47 +115,6 @@ function localAmount(altitude: number): number {
   return 1 - t * t * (3 - 2 * t);
 }
 
-/** How much grass this biome should show. Oceans, ice, desert, and rock stay bare. */
-export function vegetationDensity(biomeId: number): number {
-  switch (biomeId) {
-    case 2:
-      return 0.35;
-    case 3:
-      return 0.9;
-    case 4:
-      return 1;
-    case 5:
-      return 0.85;
-    case 6:
-      return 0.4;
-    case 8:
-      return 1;
-    case 9:
-      return 0.22;
-    case 10:
-      return 0.7;
-    default:
-      return 0;
-  }
-}
-
-function vegetationColor(biomeId: number): Color {
-  switch (biomeId) {
-    case 8:
-      return new Color(0.07, 0.36, 0.1);
-    case 3:
-      return new Color(0.1, 0.3, 0.16);
-    case 6:
-      return new Color(0.46, 0.42, 0.14);
-    case 2:
-      return new Color(0.4, 0.44, 0.3);
-    case 10:
-      return new Color(0.14, 0.38, 0.2);
-    default:
-      return new Color(0.22, 0.46, 0.16);
-  }
-}
-
 /** Short deterministic flash. Frozen time (0) stays dark. */
 export function lightningPulse(time: number): number {
   if (!Number.isFinite(time) || time === 0) return 0;
@@ -192,65 +123,6 @@ export function lightningPulse(time: number): number {
   const strike = Math.exp(-((t - 1.15) ** 2) / 0.0032);
   const echo = Math.exp(-((t - 1.4) ** 2) / 0.009);
   return Math.min(1, strike + echo * 0.4);
-}
-
-function writeTufts(
-  positions: Float32Array,
-  uvs: Float32Array,
-  phases: Float32Array,
-  weather: WeatherView,
-): void {
-  const up = new Vector3(weather.upX, weather.upY, weather.upZ).normalize();
-  const ref = Math.abs(up.y) > 0.92 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
-  const east = new Vector3().crossVectors(ref, up).normalize();
-  const north = new Vector3().crossVectors(up, east);
-  const tufts = 28;
-  let vertex = 0;
-  const push = (point: Vector3, u: number, v: number, phase: number) => {
-    const offset = vertex * 3;
-    positions[offset] = point.x;
-    positions[offset + 1] = point.y;
-    positions[offset + 2] = point.z;
-    uvs[vertex * 2] = u;
-    uvs[vertex * 2 + 1] = v;
-    phases[vertex] = phase;
-    vertex += 1;
-  };
-  const corner = new Vector3();
-  for (let i = 0; i < tufts; i++) {
-    const angle = hashUnit(i) * Math.PI * 2;
-    const radius = 1.5 + hashUnit(i + 40) * 12;
-    const height = 0.35 + hashUnit(i + 80) * 0.85;
-    const width = 0.08 + hashUnit(i + 120) * 0.1;
-    const phase = hashUnit(i + 160) * Math.PI * 2;
-    const root = east
-      .clone()
-      .multiplyScalar(Math.cos(angle) * radius)
-      .addScaledVector(north, Math.sin(angle) * radius)
-      .addScaledVector(up, -weather.altitude);
-    for (let cross = 0; cross < 2; cross++) {
-      const yaw = angle + cross * (Math.PI / 2);
-      const right = east
-        .clone()
-        .multiplyScalar(Math.cos(yaw))
-        .addScaledVector(north, Math.sin(yaw));
-      const quad: Array<[number, number, number]> = [
-        [-1, 0, 0],
-        [1, 0, 1],
-        [1, 1, 1],
-        [-1, 0, 0],
-        [1, 1, 1],
-        [-1, 1, 0],
-      ];
-      for (const [side, v, u] of quad) {
-        corner
-          .copy(root)
-          .addScaledVector(right, side * width)
-          .addScaledVector(up, v * height);
-        push(corner, u, v, phase);
-      }
-    }
-  }
 }
 
 export function createWeatherLayer(parent: Group): PlanetLayer {
@@ -292,37 +164,6 @@ export function createWeatherLayer(parent: Group): PlanetLayer {
   particles.frustumCulled = false;
   particles.renderOrder = 8;
   parent.add(particles);
-
-  const tuftVerts = 28 * 2 * 6;
-  const grassPositions = new Float32Array(tuftVerts * 3);
-  const grassUvs = new Float32Array(tuftVerts * 2);
-  const grassPhases = new Float32Array(tuftVerts);
-  const grassGeometry = new BufferGeometry();
-  const grassPositionAttr = new BufferAttribute(grassPositions, 3);
-  grassGeometry.setAttribute("position", grassPositionAttr);
-  grassGeometry.setAttribute("uv", new BufferAttribute(grassUvs, 2));
-  grassGeometry.setAttribute("aPhase", new BufferAttribute(grassPhases, 1));
-  const grassColor = new Color(0.2, 0.45, 0.16);
-  const grassWind = new Vector3();
-  const grassMaterial = new ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uWind: { value: grassWind },
-      uSway: { value: 0 },
-      uColor: { value: grassColor },
-    },
-    vertexShader: GRASS_VERTEX,
-    fragmentShader: GRASS_FRAGMENT,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    toneMapped: false,
-  });
-  const grass = new Mesh(grassGeometry, grassMaterial);
-  grass.name = "weather-grass";
-  grass.frustumCulled = false;
-  grass.renderOrder = 6;
-  parent.add(grass);
 
   const boltPositions = new Float32Array(8 * 3);
   const boltGeometry = new BufferGeometry();
@@ -378,28 +219,6 @@ export function createWeatherLayer(parent: Group): PlanetLayer {
         if (uDust) uDust.value = dust;
       }
 
-      const density = weather ? vegetationDensity(weather.biomeId) : 0;
-      const showGrass =
-        weather !== null && density > 0 && weather.altitude < 55 && weather.altitude > 0.4;
-      grass.visible = showGrass;
-      if (showGrass && weather) {
-        writeTufts(grassPositions, grassUvs, grassPhases, weather);
-        grassPositionAttr.needsUpdate = true;
-        const uvAttr = grassGeometry.getAttribute("uv");
-        const phaseAttr = grassGeometry.getAttribute("aPhase");
-        uvAttr.needsUpdate = true;
-        phaseAttr.needsUpdate = true;
-        grassGeometry.computeBoundingSphere();
-        grassColor.copy(vegetationColor(weather.biomeId));
-        const sway = Math.min(weather.windSpeed / 14, 1.4) * density;
-        grassWind.set(weather.windX, weather.windY, weather.windZ);
-        const uniforms = grassMaterial.uniforms;
-        const uTime = uniforms.uTime;
-        const uSway = uniforms.uSway;
-        if (uTime) uTime.value = time;
-        if (uSway) uSway.value = 0.08 + sway * 0.22;
-      }
-
       const pulse = lightningPulse(time) * (weather?.lightning ?? 0) * near;
       const showBolt = pulse > 0.08;
       bolt.visible = showBolt;
@@ -440,13 +259,10 @@ export function createWeatherLayer(parent: Group): PlanetLayer {
     },
     dispose(): void {
       particles.removeFromParent();
-      grass.removeFromParent();
       bolt.removeFromParent();
       flashParent?.remove(flash);
       particleGeometry.dispose();
       particleMaterial.dispose();
-      grassGeometry.dispose();
-      grassMaterial.dispose();
       boltGeometry.dispose();
       boltMaterial.dispose();
       flash.geometry.dispose();

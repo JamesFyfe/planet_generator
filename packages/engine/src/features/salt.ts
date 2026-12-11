@@ -11,6 +11,7 @@ import {
 import type { Vec3 } from "../noise/domainWarp";
 import type { PlanetParams } from "../params";
 import { normalizeSeed } from "../prng";
+import { effectiveSeaLevel } from "../relief";
 import { angularDistance, clamp, smoothstep } from "../vec3";
 import type { FeatureIndex, FeatureLayer, FeatureOverride, FeatureStamp } from "./layer";
 import { createSphereHash } from "./sphereHash";
@@ -117,7 +118,7 @@ function generateSalt(params: PlanetParams): FeatureIndex {
     if (!basin) continue;
     const reach = CELL_ANGLE * (2.1 + 1.3 * hashUnit(seed, basin.cell));
     if (tooClose(stamps, basin.direction, reach * 1.05)) continue;
-    const floor = params.seaLevel + Math.max(4, basin.seaRelative);
+    const floor = effectiveSeaLevel(params) + Math.max(4, basin.seaRelative);
     stamps.push({
       id: stamps.length,
       direction: basin.direction,
@@ -164,7 +165,7 @@ export const saltLayer: FeatureLayer = {
   generate: generateSalt,
   applyHeight(direction, height, context, nearby) {
     if (!(context.params.saltFlatFrequency > 0) || nearby.length === 0) return height;
-    if (height < context.params.seaLevel) return height;
+    if (height < effectiveSeaLevel(context.params)) return height;
     const hit = saltHit(direction, nearby);
     if (!(hit.weight > 0)) return height;
     return height + (hit.floor - height) * hit.weight;

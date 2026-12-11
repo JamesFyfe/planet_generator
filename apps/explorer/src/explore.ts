@@ -6,6 +6,7 @@ import {
   stepBody,
   stepFly,
   takeoffFly,
+  effectiveSeaLevel,
   terrainRelief,
   waterSurface,
 } from "@planet/engine";
@@ -325,7 +326,7 @@ function orbitPose(
   const radius = planet.params.radius;
   const unitDir = spherical(1, orbit.theta, orbit.phi);
   const sample = planet.sample(unitDir);
-  const water = waterSurface(sample, planet.params.seaLevel);
+  const water = waterSurface(sample, effectiveSeaLevel(planet.params));
   const support = water.height === null ? sample.height : Math.max(sample.height, water.height);
   const ground = radius + support;
   const relief = terrainRelief(planet.params);

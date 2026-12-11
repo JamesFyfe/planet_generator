@@ -43,6 +43,10 @@ describe("terrain material", () => {
     expect(shader.fragmentShader).toContain("uTriplanarMap");
     expect(shader.fragmentShader).toContain("uWetness");
     expect(shader.fragmentShader).toContain("uSnowCover");
+    expect(shader.fragmentShader).toContain("biomeCanopy");
+    expect(shader.fragmentShader).toContain("uScatterRadius");
+    expect(shader.vertexShader).toContain("attribute float canopy");
+    expect(shader.vertexShader).toContain("vCanopy = canopy");
     expect(shader.fragmentShader).toContain("materialGlow");
     expect(shader.fragmentShader).toContain(
       "totalEmissiveRadiance += vec3(1.15, 0.32, 0.04) * materialGlow(vMaterialId);",

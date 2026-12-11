@@ -1,3 +1,4 @@
+import { effectiveSeaLevel } from "@planet/engine";
 import type { Vec3 } from "@planet/engine";
 import {
   BufferAttribute,
@@ -439,7 +440,7 @@ export function createWaterLayer(): WaterLayer {
   return {
     attachment,
     update(state: PlanetRenderState): void {
-      const seaRadius = state.params.radius + state.params.seaLevel;
+      const seaRadius = state.params.radius + effectiveSeaLevel(state.params);
       const time = material.uniforms.uTime;
       const wave = material.uniforms.uWave;
       if (time) time.value = state.timeSeconds;
