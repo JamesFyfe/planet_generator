@@ -81,7 +81,7 @@ export const PLANET_PARAM_REGISTRY = [
     min: 1,
     max: 6,
     step: 1,
-    default: 4,
+    default: 2,
     group: "Continents",
   },
   {
@@ -144,7 +144,7 @@ export const PLANET_PARAM_REGISTRY = [
     min: 2,
     max: 20,
     step: 0.1,
-    default: 8,
+    default: 12,
     group: "Hills",
   },
   {
@@ -169,9 +169,9 @@ export const PLANET_PARAM_REGISTRY = [
     key: "detailScale",
     label: "Scale",
     min: 6,
-    max: 40,
+    max: 80,
     step: 0.5,
-    default: 18,
+    default: 36,
     group: "Detail",
   },
   {
@@ -180,7 +180,7 @@ export const PLANET_PARAM_REGISTRY = [
     min: 1,
     max: 4,
     step: 1,
-    default: 2,
+    default: 3,
     group: "Detail",
   },
   {
@@ -189,7 +189,7 @@ export const PLANET_PARAM_REGISTRY = [
     min: 0,
     max: 1,
     step: 0.01,
-    default: 0.05,
+    default: 0.04,
     group: "Detail",
   },
   {

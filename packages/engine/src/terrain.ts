@@ -18,8 +18,42 @@ const HILL_LAYER = 3;
 const DETAIL_LAYER = 4;
 const WARP_LAYER = 5;
 
-/** Width of the smooth continent shelf, in fBm units. */
+/**
+ * Width of the mountain land-gate, in fBm units. The shelf used to be this
+ * same smoothstep, which laid one ramp across each continent. Mountains still
+ * fade in over it; the height shelves do not.
+ */
 const COAST_WINDOW = 0.16;
+
+/**
+ * Noise-units from one plateau tread to the next. A continent of the default
+ * scale crosses one or two, so the steps read as a coast and an occasional
+ * scarp rather than a staircase.
+ */
+const SHELF_STEP = 0.5;
+
+/**
+ * Fraction of each step whose derivative is non-zero. The rest is flat, so a
+ * slow continent ramp becomes a tread plus a short scarp. The ratio does not
+ * depend on how gentle the underlying noise was.
+ */
+const SCARP_FRACTION = 0.14;
+
+/** Steps that fill the signed shelf. Further steps clamp, which is the outer plateau. */
+const SHELF_SPAN = 2;
+
+/**
+ * Valleys are shallower than knolls of the same noise magnitude, so a plain
+ * is not a bowl between every rise.
+ */
+const VALLEY_SCALE = 0.45;
+
+/**
+ * Detail octaves above the first would otherwise carry as much slope as the
+ * broad one. A lower gain keeps the few-hundred-meter bumps in the tens of
+ * meters instead of folding the plains.
+ */
+const DETAIL_GAIN = 0.42;
 
 const MAX_LAYER_OCTAVES = 16;
 
@@ -37,6 +71,30 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
+ * Flat shelves separated by a short rise. `relative` is the continent sample
+ * measured from the coast, so `coastBias` still slides the shoreline and a
+ * boundary sits on the coast.
+ */
+function shelve(relative: number): number {
+  const scaled = relative / SHELF_STEP;
+  const index = Math.floor(scaled);
+  const frac = scaled - index;
+  const rise = smoothstep(1 - SCARP_FRACTION, 1, frac);
+  return clamp((index + rise) / SHELF_SPAN, -1, 1);
+}
+
+/**
+ * Pinch fBm toward zero so most of a plateau stays near its shelf. The tails
+ * become knolls and shallower valleys. The derivative is zero at the crossing,
+ * which is what removes the hill-sized ramp.
+ */
+function knoll(raw: number): number {
+  const mag = Math.abs(raw);
+  if (raw >= 0) return mag * mag;
+  return -Math.pow(mag, 1.35) * VALLEY_SCALE;
+}
+
+/**
  * Warp, then project back onto the sphere. Sampling the unnormalized point
  * would scale every layer's frequency by how far the warp pushed it.
  */
@@ -51,10 +109,13 @@ function fieldDirection(params: PlanetParams, unitDir: Vec3): Vec3 {
 
 /**
  * Layered height in meters, before the sea-level offset.
- * Continents are a smooth mask (ocean shelf to inland), mountains are ridged
- * and fade out at the coast, hills and detail are fBm. Strengths are weights:
- * dividing by their sum keeps the result inside [-amplitude, amplitude], which
- * is what skirts and the camera far plane assume.
+ * Continents are flat shelves with a short scarp between them, mountains are
+ * ridged and fade in inland, hills are knolls and shallow valleys on those
+ * shelves, and detail is mid-frequency roughness of tens of meters. Strengths
+ * are weights: dividing by their sum keeps the result inside
+ * [-amplitude, amplitude], which is what skirts and the camera far plane assume.
+ * Frequencies stay on the unit sphere. `reliefScale` changes the meter
+ * amplitude, not the angular shape, so a smaller planet is the same landform.
  */
 export function terrainHeight(params: PlanetParams, unitDir: Vec3): number {
   const continentWeight = params.continentStrength;
@@ -71,23 +132,18 @@ export function terrainHeight(params: PlanetParams, unitDir: Vec3): number {
     (mountainWeight !== 0 && params.mountainLandBias !== 0);
 
   let mask = 1;
+  let continent = 0;
   if (needsMask) {
-    const continent = fbm(
-      layerSeed(params.seed, CONTINENT_LAYER),
-      position.x,
-      position.y,
-      position.z,
-      {
-        octaves: layerOctaves(params.continentOctaves),
-        frequency: params.continentScale,
-      },
-    );
+    continent = fbm(layerSeed(params.seed, CONTINENT_LAYER), position.x, position.y, position.z, {
+      octaves: layerOctaves(params.continentOctaves),
+      frequency: params.continentScale,
+    });
     // Higher coast bias demands a higher continent sample before the shelf
     // rises, so the same noise field has more ocean.
     mask = smoothstep(params.coastBias - COAST_WINDOW, params.coastBias + COAST_WINDOW, continent);
   }
 
-  const shelf = mask * 2 - 1;
+  const shelf = continentWeight !== 0 ? shelve(continent - params.coastBias) : 0;
   let mountain = 0;
   if (mountainWeight !== 0) {
     const ridge = ridgedMultifractal(
@@ -111,7 +167,9 @@ export function terrainHeight(params: PlanetParams, unitDir: Vec3): number {
       octaves: layerOctaves(params.hillOctaves),
       frequency: params.hillScale,
     });
-    hill = hills * lerp(0.3, 1, mask);
+    // The lobe curve keeps a highland off a single slope. The mask only
+    // fades those knolls toward the basin.
+    hill = knoll(hills) * lerp(0.3, 1, mask);
   }
 
   let detail = 0;
@@ -119,6 +177,7 @@ export function terrainHeight(params: PlanetParams, unitDir: Vec3): number {
     detail = fbm(layerSeed(params.seed, DETAIL_LAYER), position.x, position.y, position.z, {
       octaves: layerOctaves(params.detailOctaves),
       frequency: params.detailScale,
+      gain: DETAIL_GAIN,
     });
   }
 

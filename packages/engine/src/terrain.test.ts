@@ -5,11 +5,14 @@ import {
   applyPlanetPreset,
   createPlanet,
   defaultPlanetParams,
+  fbm,
   matchingPlanetPreset,
   terrainRelief,
   type PlanetParams,
 } from "./index";
 import type { Vec3 } from "./noise/domainWarp";
+import { terrainHeight } from "./terrain";
+import { cross, normalize } from "./vec3";
 
 const DIRECTIONS: Vec3[] = [
   { x: 1, y: 0, z: 0 },
@@ -24,13 +27,129 @@ function heights(params: PlanetParams): number[] {
   return DIRECTIONS.map((dir) => planet.sample(dir).height);
 }
 
+function fibonacci(count: number): Vec3[] {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const dirs: Vec3[] = [];
+  for (let i = 0; i < count; i++) {
+    const y = 1 - (2 * i) / (count - 1);
+    const ring = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = golden * i;
+    dirs.push({ x: Math.cos(theta) * ring, y, z: Math.sin(theta) * ring });
+  }
+  return dirs;
+}
+
+function tangentFrame(dir: Vec3): { east: Vec3; north: Vec3 } {
+  const axis = Math.abs(dir.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const east = normalize(cross(axis, dir));
+  const north = normalize(cross(dir, east));
+  return { east, north };
+}
+
+/** Step `meters` along a unit tangent. Radius is only the conversion to angle. */
+function step(dir: Vec3, tangent: Vec3, meters: number, radius: number): Vec3 {
+  const angle = meters / radius;
+  return normalize({
+    x: dir.x + tangent.x * angle,
+    y: dir.y + tangent.y * angle,
+    z: dir.z + tangent.z * angle,
+  });
+}
+
+function percentile(values: number[], p: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
+  return sorted[index] ?? 0;
+}
+
 describe("layered terrain", () => {
+  it("returns the same height for the same params and direction", () => {
+    const params = defaultPlanetParams();
+    const dir = { x: 0.2, y: -0.4, z: 0.5 };
+    const first = terrainHeight(params, dir);
+    terrainHeight({ ...params, seed: 99 }, dir);
+    expect(terrainHeight(params, dir)).toBe(first);
+    expect(terrainHeight({ ...params }, dir)).toBe(first);
+    expect(Number.isFinite(first)).toBe(true);
+  });
+
   it("is deterministic for the same seed and params", () => {
     const params = defaultPlanetParams();
     const first = heights(params);
     heights({ ...params, seed: 99 });
     expect(heights(params)).toEqual(first);
     expect(first.every((height) => Number.isFinite(height))).toBe(true);
+  });
+
+  it("keeps the same angular shape when the radius changes", () => {
+    const dir = { x: 0.2, y: 0.5, z: 0.3 };
+    const large = terrainHeight(defaultPlanetParams(), dir);
+    const small = terrainHeight({ ...defaultPlanetParams(), radius: 10_000 }, dir);
+    expect(small).toBeCloseTo(large * (10_000 / 50_000), 6);
+  });
+
+  it("holds inland shelves flatter than a low-frequency fBm, with small roughness", () => {
+    // Mountains stay ridged. This is the shelf, the knolls, and the detail,
+    // which used to be one ramp. The control is an fBm at the old hill
+    // frequency, scaled to the same height spread.
+    const params = { ...defaultPlanetParams(), mountainStrength: 0, seed: 1 };
+    const radius = params.radius;
+    const dirs = fibonacci(192);
+    const sampled = dirs.map((dir) => terrainHeight(params, dir));
+    const mean = sampled.reduce((sum, height) => sum + height, 0) / sampled.length;
+    const std = Math.sqrt(
+      sampled.reduce((sum, height) => sum + (height - mean) ** 2, 0) / sampled.length,
+    );
+    const grade = (sample: (dir: Vec3) => number, dir: Vec3, meters: number) => {
+      const { east, north } = tangentFrame(dir);
+      const here = sample(dir);
+      return Math.atan(
+        Math.hypot(
+          sample(step(dir, east, meters, radius)) - here,
+          sample(step(dir, north, meters, radius)) - here,
+        ) / meters,
+      );
+    };
+    const shelfParams = { ...params, hillStrength: 0, detailStrength: 0 };
+    const shelfHeight = (dir: Vec3) => terrainHeight(shelfParams, dir);
+    // High tread: the shelf is locally flat and not the basin. Scarps fail
+    // the grade test, so this is inland plateau rather than the coast.
+    const inland = dirs.filter(
+      (dir) => shelfHeight(dir) > -80 && grade(shelfHeight, dir, 2_000) < 0.004,
+    );
+
+    const local = 1_500;
+    const terrainSlope = inland.map((dir) => grade((at) => terrainHeight(params, at), dir, local));
+    const rampSlope = inland.map((dir) =>
+      grade((at) => fbm(1, at.x, at.y, at.z, { octaves: 3, frequency: 8 }) * std, dir, local),
+    );
+    const fraction = (values: number[], cut: number) =>
+      values.filter((slope) => slope < cut).length / values.length;
+    const variance = (values: number[]) => {
+      const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+      return values.reduce((sum, value) => sum + (value - avg) ** 2, 0) / values.length;
+    };
+    const flatCut = 0.03;
+    const terrainFlat = fraction(terrainSlope, flatCut);
+    const rampFlat = fraction(rampSlope, flatCut);
+    const rough = inland.map((dir) => {
+      const { east } = tangentFrame(dir);
+      const here = terrainHeight(params, dir);
+      return Math.abs(terrainHeight(params, step(dir, east, 700, radius)) - here);
+    });
+    const roughMedian = percentile(rough, 0.5);
+    // About 1.7°. The low-frequency fBm is past this almost everywhere;
+    // plateau samples should clear it, with a margin so a small retune
+    // does not flip the test.
+    expect(inland.length).toBeGreaterThan(20);
+    expect(terrainFlat).toBeGreaterThan(0.35);
+    expect(rampFlat).toBeLessThan(0.25);
+    expect(terrainFlat).toBeGreaterThan(rampFlat + 0.2);
+    expect(variance(terrainSlope)).toBeLessThan(variance(rampSlope));
+    // Neighbors a few hundred meters apart still move, by tens of meters
+    // rather than another shelf.
+    expect(roughMedian).toBeGreaterThan(8);
+    expect(roughMedian).toBeLessThan(32);
   });
 
   it("changes when any layer weight, scale, or the warp changes", () => {

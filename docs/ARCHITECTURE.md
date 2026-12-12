@@ -49,25 +49,25 @@ The leva panel is generated from the registry (`controlsFromRegistry`), one fold
 | seed              | World      | 0 – 1_000_000, step 1        | 1       |
 | radius            | World      | 5_000 – 50_000 m, step 1_000 | 50_000  |
 | continentScale    | Continents | 0.4 – 6, step 0.1            | 1.4     |
-| continentOctaves  | Continents | 1 – 6, step 1                | 4       |
+| continentOctaves  | Continents | 1 – 6, step 1                | 2       |
 | continentStrength | Continents | 0 – 1, step 0.01             | 0.55    |
 | coastBias         | Continents | -0.5 – 0.5, step 0.01        | 0.08    |
 | mountainScale     | Mountains  | 1 – 12, step 0.1             | 3.5     |
 | mountainOctaves   | Mountains  | 1 – 8, step 1                | 5       |
 | mountainStrength  | Mountains  | 0 – 1, step 0.01             | 0.4     |
 | mountainLandBias  | Mountains  | 0 – 1, step 0.01             | 0.9     |
-| hillScale         | Hills      | 2 – 20, step 0.1             | 8       |
+| hillScale         | Hills      | 2 – 20, step 0.1             | 12      |
 | hillOctaves       | Hills      | 1 – 6, step 1                | 3       |
 | hillStrength      | Hills      | 0 – 1, step 0.01             | 0.16    |
-| detailScale       | Detail     | 6 – 40, step 0.5             | 18      |
-| detailOctaves     | Detail     | 1 – 4, step 1                | 2       |
-| detailStrength    | Detail     | 0 – 1, step 0.01             | 0.05    |
+| detailScale       | Detail     | 6 – 80, step 0.5             | 36      |
+| detailOctaves     | Detail     | 1 – 4, step 1                | 3       |
+| detailStrength    | Detail     | 0 – 1, step 0.01             | 0.04    |
 | warpStrength      | Warp       | 0 – 0.75, step 0.01          | 0.18    |
 | warpScale         | Warp       | 0.4 – 6, step 0.1            | 1.1     |
 | amplitude         | Surface    | 0 – 20_000 m, step 100       | 1_200   |
 | seaLevel          | Surface    | -10_000 – 10_000 m, step 100 | 0       |
 
-Layer scales are frequencies on the unit sphere. Octave counts are rounded to integers before sampling. Strengths are weights: the signed shelf, the ridged mountains, the hills, and the detail are divided by the sum of the strengths and then multiplied by `amplitude`, so that detail stays about [-amplitude, amplitude]. The sampled height adds the tectonic shelf on top of that detail, so the full relief is the shelf, the boundary belts, and the detail. `coastBias` still slides the detail mask. `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
+Layer scales are frequencies on the unit sphere. Octave counts are rounded to integers before sampling. The continent sample is cut into flat shelves: most of a shelf sits at one height, and the step between shelves is a short scarp, including the coast. `coastBias` still slides that shoreline. Hills are an fBm pinched toward zero, so the common case stays on the shelf and the tails are knolls and shallower valleys. Detail is mid-frequency fBm. On the 50 km reference planet the default scale runs from about a kilometer and a half down to a few hundred meters, and its weight is tens of meters, so a plain stays a plain. Strengths are weights: the shelves, the ridged mountains, the hills, and the detail are divided by the sum of the strengths and then multiplied by `amplitude`, so the sum stays about [-amplitude, amplitude]. The sampled height adds the tectonic shelf on top of that field, so the full relief is the tectonic shelf, the boundary belts, and these layers. `seaLevel` is meters in that same height space. Sea-relative height is `height - seaLevel`.
 
 Atmosphere, cloud, motion, tectonics, and climate keys live in the same registry. Rayleigh and Mie coefficients are stored in 1e-6 per meter. `atmosphereDensity` of 0 is an airless body. `rotationPeriod` is hours. Time itself is not a parameter: the explorer passes `timeSeconds` into the renderer. Tectonic sliders are plate count, continental fraction, activity, mountain height, rift depth, boundary warp, and hotspot count. Climate sliders are star distance, temperature offset, moisture, wind, and biome sharpness. Density and axial tilt are shared with the sky.
 

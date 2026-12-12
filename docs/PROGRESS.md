@@ -313,3 +313,15 @@ Screenshots, seed 1, quality high, clouds off: `docs/screenshots/vegetation/seed
 **Known issues.** A plant can still appear or vanish at a split where the coarse and fine grids disagree on slope or biome. `landOnBiome` on seed 1 still looks across a drop, so the ground frames show the far stand more than the floor underfoot. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-11 — Flat shelves and small detail
+
+**Changed.** The continent sample is cut into flat shelves with a short scarp between them, including the coast. Hills are pinched toward that shelf, so the common case stays put and the tails are knolls and shallower valleys. Detail is mid-frequency roughness of tens of meters. Defaults are continent octaves 2, hill scale 12, detail scale 36, detail octaves 3, and detail strength 0.04. `PLANET_PARAMS_VERSION` stays 12. The locked sample in `planet.test.ts` matches the new field.
+
+Screenshots, clouds off, in `docs/screenshots/terrain-plains/`: seed 1 orbit terrain and slope, a pass at 6,500 m over grassland, and a frame at 120 m. Seed 42 orbit terrain and slope. Slope is dark on the shelf and yellow on scarps and ranges. The grassland pass is a flat top with a short coast. The near frame is a plain.
+
+**Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope.
+
+**Known issues.** On the dune preset, an 80-point sample no longer includes land above 1,600 m, because the high ground is the top shelf and the ridges rather than a broad ramp. A coarse dune tile can disagree with its neighbor by under a meter where the dune fade follows that tile's grid step; the terrain field on the shared edge matches. The aurora pole test still fails because `auroraStrength` defaults to 0 on this branch. Seed 42's fixed orbit still looks at open ocean.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.
