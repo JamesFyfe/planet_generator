@@ -25,15 +25,20 @@ export const CONTINENT_SHELF_M = 700;
 export const OCEAN_BASIN_M = 1_450;
 
 const COAST_RADIANS = 0.2;
-const COLLISION_RADIANS = 0.34;
-const RIFT_RADIANS = 0.22;
-const RIDGE_RADIANS = 0.2;
-const TRENCH_END = 0.16;
-// The volcano layer places arcs in this same lobe. Keep the two in step.
+/**
+ * Half-width of a collision crest, in radians. About 5 km on the 50 km
+ * reference planet. The old 0.34 rad belt was a 17 km soft dome.
+ */
+const COLLISION_RADIANS = 0.1;
+/** Wider than the crest, with a flat floor, so a rift stays a valley. */
+const RIFT_RADIANS = 0.17;
+const RIDGE_RADIANS = 0.12;
+const TRENCH_END = 0.045;
+// Volcano stamps still use the wider 0.04–0.28 lobe. This crest is the uplift.
 const ARC_START = 0.04;
-const ARC_END = 0.28;
+const ARC_END = 0.14;
 
-/** Separate streams so the province, the massifs, and the small ridges differ. */
+/** Separate streams so the long chains, the peaks, and the crest grain differ. */
 const RANGE_PROVINCE = 0x6c62272e;
 const RANGE_MASSIF = 0x85ebca6b;
 const RANGE_RIDGE = 0xc2b2ae35;
@@ -114,81 +119,81 @@ function smooth01(t: number): number {
 }
 
 /**
- * Soft shoulder. 1 on the center line, 0 at `width`, and flat at the edge
- * so the belt fades out instead of ending in a scarp.
+ * Sharp crest and a steep wall. 1 on the center line, 0 at `width`.
+ * The power pulls height into the inner part of the belt, and the toe
+ * eases so the shelf does not end in a step.
  */
-function beltEnvelope(distance: number, width: number): number {
+function rigidCrest(distance: number, width: number): number {
+  if (!(width > 0) || distance >= width) return 0;
+  const u = distance / width;
+  const shaped = Math.pow(1 - u, 2.6);
+  if (u <= 0.78) return shaped;
+  const t = (u - 0.78) / 0.22;
+  const fade = 1 - t * t * (3 - 2 * t);
+  return shaped * fade;
+}
+
+/** One crest, offset from the suture, same steep wall as a collision range. */
+function arcCrest(distance: number, start: number, end: number): number {
+  if (!(end > start) || distance <= start || distance >= end) return 0;
+  const mid = (start + end) * 0.5;
+  const half = (end - start) * 0.5;
+  return rigidCrest(Math.abs(distance - mid), half);
+}
+
+/**
+ * U-shaped valley. The floor stays wide so a narrower rift is not a slot.
+ */
+function valleyEnvelope(distance: number, width: number): number {
+  if (!(width > 0) || distance >= width) return 0;
+  const u = distance / width;
+  const floorEnd = 0.46;
+  if (u <= floorEnd) return 1;
+  const t = (u - floorEnd) / (1 - floorEnd);
+  const wall = Math.cos(t * Math.PI * 0.5);
+  return wall * wall;
+}
+
+/** Rounded swell for an ocean ridge. A collision crest here would be a knife. */
+function softSwell(distance: number, width: number): number {
   if (!(width > 0) || distance >= width) return 0;
   const arch = Math.cos((distance / width) * Math.PI * 0.5);
   return arch * arch;
 }
 
-/** Zero at and outside the interval, so a trench and its arc meet the suture at 0. */
-function lobe(distance: number, start: number, end: number): number {
-  if (distance <= start || distance >= end) return 0;
-  const t = (distance - start) / (end - start);
-  const s = Math.sin(Math.PI * t);
-  return s * s;
-}
-
 interface RangeShape {
-  /** -1 in a valley province, +1 on a peak. Passes sit near 0. */
-  signed: number;
-  /** 0..1 shift of the cross-belt ridges, so they pinch instead of running straight. */
-  across: number;
+  /** 0 in a gap, about 0.2 on a pass, 1 on a summit. Never negative. */
+  crest: number;
 }
 
 /**
  * Along-strike texture of a boundary belt.
- * A single smooth falloff is a cliff the length of the plate. This breaks
- * that wall into mountain provinces, passes, and valley provinces, and a
- * finer ridge so each province is a chain of peaks rather than one crest.
+ * Province frequency is low so a range runs along the boundary. Peak
+ * frequency is higher so that run breaks into summits and lower saddles
+ * instead of one wall or a field of spikes.
  */
 function rangeShape(seed: number, x: number, y: number, z: number): RangeShape {
-  const province = fbm((seed + RANGE_PROVINCE) >>> 0, x, y, z, {
+  const chain = fbm((seed + RANGE_PROVINCE) >>> 0, x, y, z, {
     octaves: 2,
-    frequency: 2.3,
-    gain: 0.5,
+    frequency: 0.72,
+    gain: 0.42,
   });
   const massif = ridgedMultifractal((seed + RANGE_MASSIF) >>> 0, x, y, z, {
     octaves: 3,
-    frequency: 5.8,
+    frequency: 2.7,
     lacunarity: 2.05,
-    gain: 0.55,
-  });
-  const ridge = ridgedMultifractal((seed + RANGE_RIDGE) >>> 0, x, y, z, {
-    octaves: 2,
-    frequency: 12,
-    lacunarity: 2.2,
     gain: 0.5,
   });
-  const local = massif * 0.62 + ridge * 0.38;
-  const peaks = smooth01((province + 0.15) / 0.55) * (0.12 + 0.88 * local);
-  const valley = smooth01((-province - 0.25) / 0.45);
-  return {
-    signed: peaks * (1 - valley) - valley * 0.55,
-    across: ridge,
-  };
-}
-
-/**
- * Two or three ridges across the belt, under the soft envelope.
- * `across` slides them so a crest dies out along the strike.
- */
-function foldProfile(distance: number, width: number, across: number): number {
-  const envelope = beltEnvelope(distance, width);
-  if (envelope === 0) return 0;
-  const u = distance / width;
-  const wave = Math.sin((u * 2.15 + across * 0.9) * Math.PI);
-  return envelope * (0.5 + 0.5 * Math.max(0, wave));
-}
-
-function sideLobe(distance: number, start: number, end: number, phase: number): number {
-  const base = lobe(distance, start, end);
-  if (base === 0) return 0;
-  const u = (distance - start) / (end - start);
-  const pinch = 0.4 + 0.6 * Math.max(0, Math.sin((u * 2 + phase) * Math.PI));
-  return base * pinch;
+  const grain = ridgedMultifractal((seed + RANGE_RIDGE) >>> 0, x, y, z, {
+    octaves: 2,
+    frequency: 5.6,
+    lacunarity: 2.15,
+    gain: 0.4,
+  });
+  const range = smooth01((chain + 0.22) / 0.95);
+  const peaked = Math.pow(smooth01((massif - 0.28) / 0.52), 1.2);
+  const crest = range * (0.2 + 0.8 * peaked) * (0.93 + 0.07 * grain);
+  return { crest };
 }
 
 function boundaryRelief(
@@ -209,34 +214,24 @@ function boundaryRelief(
   const rifts = Math.max(0, params.riftDepth) * activity * strength;
   const range = rangeShape(seed, x, y, z);
   if (kind === BoundaryKind.collision) {
-    // Peaks, passes, and a few longitudinal valleys. Both plates sample the
-    // same point on the suture, so the belt does not crack open.
-    return mountains * foldProfile(distance, COLLISION_RADIANS, range.across) * range.signed;
+    // The crest stays on the suture. Both plates sample that same line,
+    // so the belt does not crack open into two parallel ridges.
+    return mountains * rigidCrest(distance, COLLISION_RADIANS) * range.crest;
   }
   if (kind === BoundaryKind.rift) {
-    // A valley chain. High ridges become sills; low provinces are the deep floor.
-    const floor =
-      range.signed >= 0 ? 0.18 + 0.22 * (1 - range.signed) : 0.55 + 0.45 * -range.signed;
-    return -rifts * (sameCrust ? 1 : 0.35) * beltEnvelope(distance, RIFT_RADIANS) * floor;
+    // Sills where a chain would peak. The cross-section stays a wide floor.
+    const sill = 0.42 + 0.58 * (1 - range.crest);
+    return -rifts * (sameCrust ? 1 : 0.35) * valleyEnvelope(distance, RIFT_RADIANS) * sill;
   }
   if (kind === BoundaryKind.ridge) {
-    const crest = Math.max(0, range.signed);
-    return (
-      mountains * 0.45 * foldProfile(distance, RIDGE_RADIANS, range.across) * (0.2 + 0.8 * crest)
-    );
+    return mountains * 0.34 * softSwell(distance, RIDGE_RADIANS) * (0.28 + 0.72 * range.crest);
   }
   if (kind === BoundaryKind.subduction) {
     if (ownerSubducts) {
-      // Trench segments beside the suture, pinched where a range crosses.
-      const floor = 0.3 + 0.7 * (range.signed < 0 ? -range.signed : 0.2 + 0.15 * range.across);
-      return -rifts * sideLobe(distance, 0, TRENCH_END, range.across) * floor;
+      const deep = 0.48 + 0.52 * (1 - range.crest);
+      return -rifts * valleyEnvelope(distance, TRENCH_END) * deep;
     }
-    return (
-      mountains *
-      0.7 *
-      sideLobe(distance, ARC_START, ARC_END, range.across) *
-      Math.max(0, range.signed)
-    );
+    return mountains * 0.82 * arcCrest(distance, ARC_START, ARC_END) * range.crest;
   }
   return 0;
 }

@@ -60,7 +60,7 @@ export const PLANET_PRESETS = [
       plateCount: 8,
       continentalFraction: 0.78,
       tectonicActivity: 1.2,
-      mountainHeight: 700,
+      mountainHeight: 2_200,
       riftDepth: 250,
       boundaryWarp: 0.42,
     }),

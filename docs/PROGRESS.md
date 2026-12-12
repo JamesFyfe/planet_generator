@@ -322,6 +322,16 @@ Screenshots, clouds off, in `docs/screenshots/terrain-plains/`: seed 1 orbit ter
 
 **Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope.
 
-**Known issues.** On the dune preset, an 80-point sample no longer includes land above 1,600 m, because the high ground is the top shelf and the ridges rather than a broad ramp. A coarse dune tile can disagree with its neighbor by under a meter where the dune fade follows that tile's grid step; the terrain field on the shared edge matches. The aurora pole test still fails because `auroraStrength` defaults to 0 on this branch. Seed 42's fixed orbit still looks at open ocean.
+**Known issues.** On the dune preset, an 80-point sample no longer includes land above 1,600 m, because the high ground is the top shelf and the ridges rather than a broad ramp. A coarse dune tile can disagree with its neighbor by under a meter where the dune fade follows that tile's grid step; the terrain field on the shared edge matches. Seed 42's fixed orbit still looks at open ocean.
+
+## 2026-12-11 — Narrow tectonic ranges
+
+**Changed.** Collision belts and subduction arcs are long along the plate boundary and narrow across it. The crest is about 0.1 rad, with a steep flank, a sharp top, peaks, and lower passes. Rifts are a little narrower and keep a flat floor. Default mountain height is 1,400 m so the belts read above the shelf; Highlands stays higher at 2,200 m. Heights stay in the bake's reference meters. The aurora default on this branch was 0 and failed the pole test; it is 0.8 again.
+
+Screenshots, clouds off: `docs/screenshots/mountains/seed-1-orbit-terrain.png`, `seed-1-orbit-boundaries.png`, `seed-1-collision-range.png` (about 17 km up, alpine crest), and `seed-42-orbit-boundaries.png`.
+
+**Unfinished.** Phase 9 presets and moons. Volcanic stamps still use the wider 0.04–0.28 rad lobe.
+
+**Known issues.** From orbit the ranges are a few chunks wide, so the crest looks blockier than the bake. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
