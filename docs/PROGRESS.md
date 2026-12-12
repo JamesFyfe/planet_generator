@@ -313,3 +313,15 @@ Screenshots, seed 1, quality high, clouds off: `docs/screenshots/vegetation/seed
 **Known issues.** A plant can still appear or vanish at a split where the coarse and fine grids disagree on slope or biome. `landOnBiome` on seed 1 still looks across a drop, so the ground frames show the far stand more than the floor underfoot. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-11 — Scatter variety: groves and low rocks
+
+**Changed.** Each family now has four CC0 Quaternius Ultimate Nature models. The tall Rock_1 and Rock_Moss_1 meshes are gone; the replacements are scaled so the long axis is at least 2.7 times the height and the short axis stays wider than the height. Default rock density is 0.9. Trees and shrubs follow a ~70 m cover field, so a grassland has clumps beside open grass, and grass thins inside the clump. Rocks cluster on a shorter field and stay sparse between outcrops. A parent chunk and the child that contains a plant still share yaw, scale, and kind. The aurora default is 0.8 again so the pole test matches the architecture table. No new npm dependency. `PLANET_PARAMS_VERSION` stays 12.
+
+Screenshots, seed 1, quality high, clouds off, weather intensity 0: `docs/screenshots/scatter-variety/seed-1-grassland.png` (open grass in front, a tree clump along the top of the frame), `seed-1-forest.png` (temperate forest stand on the far ground), `seed-1-desert.png`, `seed-1-rocks.png` (low wide slabs on bare rock, about 1.7 m up), and `seed-1-grassland-grove.png` (about 40 m up; tree clumps sit in open grass and are not an even lattice).
+
+**Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope.
+
+**Known issues.** On seed 1 the desert landing still looks off a cliff at night, so cactus does not read in that frame. Ground forest and grassland still include a drop beyond the stand. A plant can still appear or vanish where the coarse and fine grids disagree on slope or biome. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.

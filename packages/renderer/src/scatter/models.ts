@@ -19,6 +19,41 @@ export interface ScatterPrototype {
 
 const WHITE = new Color(1, 1, 1);
 
+/** Placed rocks stay low. The long axis is this many times the height. */
+export const ROCK_MIN_WIDTH_OVER_HEIGHT = 2.7;
+/** The short horizontal axis stays wider than the height, so a rock is not a fin. */
+export const ROCK_MIN_DEPTH_OVER_HEIGHT = 1.75;
+
+/**
+ * Plants keep a uniform fit to `height`. Rocks in the pack are often pillars;
+ * widen both horizontal axes until the mesh reads as a boulder or a slab.
+ */
+export function modelAxisScale(
+  spec: Pick<ScatterModelSpec, "height" | "rock">,
+  rawWidth: number,
+  rawHeight: number,
+  rawDepth: number,
+): { sx: number; sy: number; sz: number } {
+  if (!(rawWidth > 1e-4) || !(rawHeight > 1e-4) || !(rawDepth > 1e-4)) {
+    throw new Error("Scatter model has no extent");
+  }
+  const sy = spec.height / rawHeight;
+  if (!spec.rock) return { sx: sy, sy, sz: sy };
+  let sx = sy;
+  let sz = sy;
+  const long = Math.max(rawWidth * sx, rawDepth * sz);
+  const needLong = spec.height * ROCK_MIN_WIDTH_OVER_HEIGHT;
+  if (long < needLong) {
+    const boost = needLong / long;
+    sx *= boost;
+    sz *= boost;
+  }
+  const needShort = spec.height * ROCK_MIN_DEPTH_OVER_HEIGHT;
+  if (rawWidth * sx < needShort) sx = needShort / rawWidth;
+  if (rawDepth * sz < needShort) sz = needShort / rawDepth;
+  return { sx, sy, sz };
+}
+
 function materialColor(material: Material | Material[], index: number, rock: boolean): Color {
   if (rock) return WHITE;
   const entry = Array.isArray(material) ? (material[index] ?? material[0]) : material;
@@ -95,20 +130,29 @@ export function geometryFromModel(root: Object3D, spec: ScatterModelSpec): Buffe
     maxZ = Math.max(maxZ, z);
   }
   const rawHeight = maxY - minY;
-  if (!(rawHeight > 1e-4)) throw new Error("Scatter model has no height");
-  const scale = spec.height / rawHeight;
+  const rawWidth = maxX - minX;
+  const rawDepth = maxZ - minZ;
+  const { sx, sy, sz } = modelAxisScale(spec, rawWidth, rawHeight, rawDepth);
   const midX = (minX + maxX) / 2;
   const midZ = (minZ + maxZ) / 2;
   const placed = new Float32Array(positions.length);
+  const placedNormals = new Float32Array(normals.length);
   for (let i = 0; i < positions.length; i += 3) {
-    placed[i] = ((positions[i] ?? 0) - midX) * scale;
-    placed[i + 1] = ((positions[i + 1] ?? 0) - minY) * scale;
-    placed[i + 2] = ((positions[i + 2] ?? 0) - midZ) * scale;
+    placed[i] = ((positions[i] ?? 0) - midX) * sx;
+    placed[i + 1] = ((positions[i + 1] ?? 0) - minY) * sy;
+    placed[i + 2] = ((positions[i + 2] ?? 0) - midZ) * sz;
+    const nx = (normals[i] ?? 0) / sx;
+    const ny = (normals[i + 1] ?? 0) / sy;
+    const nz = (normals[i + 2] ?? 0) / sz;
+    const length = Math.hypot(nx, ny, nz) || 1;
+    placedNormals[i] = nx / length;
+    placedNormals[i + 1] = ny / length;
+    placedNormals[i + 2] = nz / length;
   }
 
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(placed, 3));
-  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
+  geometry.setAttribute("normal", new BufferAttribute(placedNormals, 3));
   geometry.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
   return geometry;
 }

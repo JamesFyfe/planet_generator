@@ -1,8 +1,10 @@
 import { CHUNK_GRID_SIZE, chunkGridStepMeters, chunkPatch } from "../chunk";
 import type { ChunkData, ChunkRequest } from "../chunk";
+import { cubeFacePoint, spherifyCube } from "../cubeSphere";
 import { BIOME_COUNT, biomeIndex } from "../data/biomes";
 import type { BiomeId } from "../data/biomes";
 import { MATERIAL_ICE, MATERIAL_LAVA } from "../data/materials";
+import { simplex3 } from "../noise/simplex";
 import type { PlanetParams } from "../params";
 import { clamp, smoothstep } from "../vec3";
 
@@ -30,7 +32,7 @@ export const SCATTER_FAMILY_TUNDRA = 5;
 export const SCATTER_FAMILY_GRASS = 6;
 export const SCATTER_FAMILY_ROCK = 7;
 export const SCATTER_FAMILY_COUNT = 8;
-export const SCATTER_VARIANT_COUNT = 2;
+export const SCATTER_VARIANT_COUNT = 4;
 
 /**
  * Hard cap for one chunk, every kind together. Quality presets draw a
@@ -49,7 +51,20 @@ export const SCATTER_KIND_BUDGET = [2_400, 1_800, 3_200, 10_000] as const;
 export const SCATTER_MAX_SLOPE = [0.58, 0.78, 0.7, 1.15] as const;
 
 /** Meters between candidate cells at density 1. Forests stay a stand; open ground does not. */
-const KIND_SPACING_METERS = [18, 16, 11, 5.2] as const;
+const KIND_SPACING_METERS = [18, 16, 11, 16] as const;
+
+/**
+ * Grove wavelength in meters. A ground view and a flight of a few tens of
+ * meters both need a clump and an opening in the same frame, so the patch
+ * is shorter than a long forest belt and longer than one plant.
+ */
+const COVER_WAVELENGTH = 72;
+const COVER_DETAIL = 24;
+/** Talus and outcrops, tighter than the tree groves. */
+const ROCK_WAVELENGTH = 68;
+const ROCK_DETAIL = 24;
+const COVER_NOISE_SEED = 0x51a7c3;
+const ROCK_NOISE_SEED = 0x9e37b1;
 
 /** Cube-face arc used only to turn spacing into a stable cell count. */
 const FACE_ARC = Math.PI / 2;
@@ -360,7 +375,7 @@ function considerCell(
   if (lake > 0.15 && (kind === SCATTER_KIND_TREE || kind === SCATTER_KIND_ROCK)) return null;
 
   const family = familyFor(biome, kind);
-  const factor = placementFactor(
+  const ground = placementFactor(
     kind,
     family,
     biome,
@@ -372,6 +387,7 @@ function considerCell(
     lake,
     glacier,
   );
+  const factor = clumpSuitability(kind, ground, slope, params, chunk.request.face, u, v);
   if (!(factor > 0)) return null;
   const roll = hashUnit(scatterHash([hash, 9]));
   if (roll >= factor) return null;
@@ -393,7 +409,7 @@ function considerCell(
     phase: hashUnit(scatterHash([hash, 7])),
     kind,
     family,
-    variant: variantRoll < 0.5 ? 0 : 1,
+    variant: variantIndex(variantRoll),
     r: color[0],
     g: color[1],
     b: color[2],
@@ -443,6 +459,91 @@ function bilerpVec(
   return { x: mix(0), y: mix(1), z: mix(2) };
 }
 
+function variantIndex(roll: number): number {
+  const index = Math.floor(roll * SCATTER_VARIANT_COUNT);
+  return index >= SCATTER_VARIANT_COUNT ? SCATTER_VARIANT_COUNT - 1 : index;
+}
+
+/**
+ * World position of a cube-face cell, in meters. Parent and child chunks
+ * share the cell's `(face, u, v)`, so the grove does not reshuffle on a split.
+ */
+function surfaceMeters(
+  radius: number,
+  face: number,
+  u: number,
+  v: number,
+): { x: number; y: number; z: number } {
+  const dir = spherifyCube(cubeFacePoint(face, u, v));
+  return { x: dir.x * radius, y: dir.y * radius, z: dir.z * radius };
+}
+
+function fieldNoise(
+  seed: number,
+  point: { x: number; y: number; z: number },
+  wavelength: number,
+  detail: number,
+): number {
+  const broad = simplex3(seed, point.x / wavelength, point.y / wavelength, point.z / wavelength);
+  const fine = simplex3(seed + 0x9e3779b1, point.x / detail, point.y / detail, point.z / detail);
+  return broad * 0.78 + fine * 0.22;
+}
+
+/**
+ * 0 in an opening, 1 inside a tree grove. The same field `scatterFromChunk`
+ * uses, so a camera can stand in grass and look at the clump.
+ */
+export function scatterTreeCover(
+  params: Pick<PlanetParams, "seed">,
+  point: { x: number; y: number; z: number },
+): number {
+  const noise = fieldNoise(params.seed + COVER_NOISE_SEED, point, COVER_WAVELENGTH, COVER_DETAIL);
+  return smoothstep(0, 0.48, noise);
+}
+
+/**
+ * Turns a smooth biome suitability into patches. Trees and shrubs clump.
+ * Grass fills the openings and only thins where the grove is densest.
+ * Rocks cluster, and a slope raises both the floor and the cluster.
+ */
+function clumpSuitability(
+  kind: number,
+  suit: number,
+  slope: number,
+  params: PlanetParams,
+  face: number,
+  u: number,
+  v: number,
+): number {
+  if (!(suit > 0)) return 0;
+  const point = surfaceMeters(params.radius, face, u, v);
+  if (kind === SCATTER_KIND_ROCK) {
+    const noise = fieldNoise(params.seed + ROCK_NOISE_SEED, point, ROCK_WAVELENGTH, ROCK_DETAIL);
+    const cluster = smoothstep(0.08, 0.52, noise);
+    const slopeT = smoothstep(0.18, 0.9, slope / (SCATTER_MAX_SLOPE[SCATTER_KIND_ROCK] ?? 1));
+    // Slope thickens the outcrops. The floor stays low so a hillside is not a lattice.
+    const floor = 0.03 + 0.1 * slopeT;
+    const peak = 0.62 + 0.34 * slopeT;
+    return clamp(suit * (floor + (peak - floor) * cluster), 0, 1);
+  }
+  const noise = fieldNoise(params.seed + COVER_NOISE_SEED, point, COVER_WAVELENGTH, COVER_DETAIL);
+  if (kind === SCATTER_KIND_GRASS) {
+    const core = smoothstep(0.02, 0.58, noise);
+    return clamp(suit * (1.12 - 0.9 * core), 0, 1);
+  }
+  const grove =
+    kind === SCATTER_KIND_TREE ? smoothstep(0, 0.48, noise) : smoothstep(-0.32, 0.38, noise);
+  if (kind === SCATTER_KIND_TREE) {
+    const open = suit >= 0.28 ? Math.min(0.08, suit * 0.12) : suit * 0.04;
+    const lifted = suit >= 0.28 ? suit * 1.4 : 0.62 + suit * 1.1;
+    const stand = Math.min(suit >= 0.28 ? 0.9 : 0.8, Math.max(open, lifted));
+    return clamp(open + (stand - open) * grove, 0, 1);
+  }
+  const open = suit * 0.42;
+  const stand = Math.min(0.8, Math.max(open, suit * 1.15 + 0.03));
+  return clamp(open + (stand - open) * grove, 0, 1);
+}
+
 /**
  * Suitability in 0–1. Spacing already carries density, so this stays a
  * property of the ground: biome, slope, altitude, moisture, and water.
@@ -467,7 +568,7 @@ function placementFactor(
   if (kind === SCATTER_KIND_ROCK) {
     factor *= 1.1 - 0.55 * clamp(moisture, 0, 1);
     const slopeT = smoothstep(0.25, 0.9, slope / (SCATTER_MAX_SLOPE[SCATTER_KIND_ROCK] ?? 1));
-    // Flats still get stones. Slope and altitude only pile on more.
+    // A mild slope bias. Clustering into outcrops happens in the clump field.
     factor *= 0.72 + 0.28 * slopeT;
     factor *= 0.85 + 0.15 * smoothstep(400, 2_000, sea);
   } else if (family === SCATTER_FAMILY_SCRUB) {
@@ -519,17 +620,17 @@ function setWeight(id: BiomeId, tree: number, shrub: number, grass: number, rock
 
 setWeight("ocean", 0, 0, 0, 0);
 setWeight("ice_cap", 0, 0, 0, 0.35);
-setWeight("tundra", 0.03, 0.16, 0.08, 0.75);
-setWeight("boreal_forest", 0.48, 0.12, 0.08, 0.5);
-setWeight("temperate_forest", 0.52, 0.12, 0.1, 0.48);
-setWeight("grassland", 0.02, 0.06, 0.18, 0.62);
-setWeight("savanna", 0.06, 0.1, 0.12, 0.55);
-setWeight("desert", 0, 0.07, 0.01, 0.88);
-setWeight("tropical_rainforest", 0.62, 0.14, 0.12, 0.42);
-setWeight("alpine", 0.03, 0.1, 0.04, 0.85);
-setWeight("wetland", 0.08, 0.2, 0.28, 0.22);
+setWeight("tundra", 0.04, 0.18, 0.14, 0.7);
+setWeight("boreal_forest", 0.5, 0.14, 0.24, 0.46);
+setWeight("temperate_forest", 0.55, 0.14, 0.32, 0.42);
+setWeight("grassland", 0.1, 0.12, 0.5, 0.48);
+setWeight("savanna", 0.08, 0.14, 0.34, 0.46);
+setWeight("desert", 0, 0.08, 0.02, 0.78);
+setWeight("tropical_rainforest", 0.64, 0.16, 0.24, 0.36);
+setWeight("alpine", 0.04, 0.12, 0.08, 0.82);
+setWeight("wetland", 0.1, 0.22, 0.4, 0.2);
 setWeight("bare_rock", 0, 0.02, 0, 0.95);
-setWeight("beach", 0, 0.02, 0.06, 0.35);
+setWeight("beach", 0, 0.03, 0.1, 0.38);
 
 function biomeWeight(biome: number, kind: number): number {
   if (biome < 0 || biome >= BIOME_COUNT || kind < 0 || kind >= SCATTER_KIND_COUNT) return 0;

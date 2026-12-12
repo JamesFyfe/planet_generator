@@ -102,6 +102,7 @@ export {
   scatterFromBuiltChunk,
   scatterFromChunk,
   scatterQualityProfile,
+  scatterTreeCover,
 } from "./scatter/scatter";
 export {
   PRECIP_NONE,

@@ -41,6 +41,8 @@ import {
 } from "./explore";
 import type { ControlInput, ExploreFrame, OrbitView } from "./explore";
 import { applyOrbitDrag, spherical } from "./orbit";
+import { findScatterStand } from "./scatterStand";
+import type { ScatterStandKind } from "./scatterStand";
 import { findFieldPose, findShorePose, findSunsetPose } from "./shots";
 import { usePlanetStore } from "./store";
 import { terrainCacheKey } from "./terrainKey";
@@ -470,6 +472,12 @@ export function PlanetScene({
         store.setParam("cloudDensity", 0);
         store.setParam("cloudCoverage", 0);
       },
+      clearWeather: () => {
+        const store = usePlanetStore.getState();
+        store.setTimeScale(0);
+        store.setParam("weatherIntensity", 0);
+        store.setParam("weatherFrozen", 1);
+      },
       frameAirless: () => {
         const store = usePlanetStore.getState();
         store.setTimeScale(0);
@@ -614,6 +622,25 @@ export function PlanetScene({
           }
         }
         timeRef.current = bestTime;
+      },
+      landOnScatter: (biomeId: number, kind: ScatterStandKind) => {
+        const planet = planetRef.current;
+        if (!planet) return false;
+        const found = findScatterStand(planet, biomeId, kind);
+        if (!found) return false;
+        const ground = queryGround(planet, found.direction);
+        const distance = ground.terrainRadius + 4;
+        explore.current.body = landBody(
+          {
+            x: found.direction.x * distance,
+            y: found.direction.y * distance,
+            z: found.direction.z * distance,
+          },
+          found.heading,
+          ground,
+        );
+        explore.current.mode = "walk";
+        return true;
       },
       landOnBiome: (biomeId: number) => {
         const planet = planetRef.current;
