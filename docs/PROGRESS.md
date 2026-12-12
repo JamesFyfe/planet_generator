@@ -313,3 +313,15 @@ Screenshots, seed 1, quality high, clouds off: `docs/screenshots/vegetation/seed
 **Known issues.** A plant can still appear or vanish at a split where the coarse and fine grids disagree on slope or biome. `landOnBiome` on seed 1 still looks across a drop, so the ground frames show the far stand more than the floor underfoot. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
 
 **Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-11 — Narrow tectonic ranges
+
+**Changed.** Collision belts and subduction arcs are long along the plate boundary and narrow across it. The crest is about 0.1 rad, with a steep flank, a sharp top, peaks, and lower passes. Rifts are a little narrower and keep a flat floor. Default mountain height is 1,400 m so the belts read above the shelf; Highlands stays higher at 2,200 m. Heights stay in the bake's reference meters. The aurora default on this branch was 0 and failed the pole test; it is 0.8 again.
+
+Screenshots, clouds off: `docs/screenshots/mountains/seed-1-orbit-terrain.png`, `seed-1-orbit-boundaries.png`, `seed-1-collision-range.png` (about 17 km up, alpine crest), and `seed-42-orbit-boundaries.png`.
+
+**Unfinished.** Phase 9 presets and moons. Volcanic stamps still use the wider 0.04–0.28 rad lobe.
+
+**Known issues.** From orbit the ranges are a few chunks wide, so the crest looks blockier than the bake. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.

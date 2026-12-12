@@ -470,6 +470,53 @@ export function PlanetScene({
         store.setParam("cloudDensity", 0);
         store.setParam("cloudCoverage", 0);
       },
+      bakeSample: (x: number, y: number, z: number) => {
+        const planet = planetRef.current;
+        if (!planet) return null;
+        const hit = planet.bake.sample({ x, y, z });
+        return {
+          uplift: hit.uplift,
+          height: hit.height,
+          boundary: hit.boundary,
+          boundaryDistance: hit.boundaryDistance,
+        };
+      },
+      planetRadius: () => planetRef.current?.params.radius ?? 0,
+      frameAt: (
+        x: number,
+        y: number,
+        z: number,
+        distance: number,
+        pitch: number,
+        glance: { x: number; y: number; z: number } | null,
+      ) => {
+        const active = planetRef.current?.params;
+        if (!active) return;
+        const len = Math.hypot(x, y, z) || 1;
+        const facing = { x: x / len, y: y / len, z: z / len };
+        usePlanetStore.getState().setTimeScale(0);
+        let bestTime = 0;
+        let bestScore = Number.POSITIVE_INFINITY;
+        const period = active.rotationPeriod * 3600;
+        for (let step = 0; step < 72; step++) {
+          const time = (step / 72) * period;
+          const sun = sunDirection(active.axialTilt, active.rotationPeriod, time);
+          const elev = facing.x * sun.x + facing.y * sun.y + facing.z * sun.z;
+          const score = Math.abs(elev - 0.34);
+          if (score < bestScore) {
+            bestScore = score;
+            bestTime = time;
+          }
+        }
+        timeRef.current = bestTime;
+        const phi = Math.acos(Math.min(1, Math.max(-1, facing.y)));
+        explore.current.orbit.theta = Math.atan2(facing.z, facing.x);
+        explore.current.orbit.phi = Math.min(Math.PI - 0.05, Math.max(0.05, phi));
+        explore.current.orbit.distance = distance;
+        explore.current.orbit.glance = glance;
+        explore.current.orbit.pitchOverride = pitch;
+        explore.current.mode = "orbit";
+      },
       frameAirless: () => {
         const store = usePlanetStore.getState();
         store.setTimeScale(0);

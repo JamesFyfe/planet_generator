@@ -10,6 +10,7 @@ import {
   type PlanetParams,
 } from "../index";
 import type { Vec3 } from "../noise/domainWarp";
+import { tectonicFieldSource } from "./fields";
 import {
   BoundaryKind,
   CrustKind,
@@ -302,5 +303,283 @@ describe("global bake", () => {
     const full = planet.sample(dir);
     expect(full.height).toBeCloseTo(quiet.height + (full.height - quiet.height), 6);
     expect(full.plateId).toBe(quiet.plateId);
+  });
+});
+
+interface ReliefHit {
+  uplift: number;
+  distance: number;
+  boundary: number;
+}
+
+function reliefField(seed: number) {
+  const params = withParams({ seed });
+  const source = tectonicFieldSource(params, createPlateModel(params));
+  const out = new Float64Array(7);
+  const read = (dir: Vec3): ReliefHit => {
+    const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    source.write({ x: dir.x / len, y: dir.y / len, z: dir.z / len }, out, 0);
+    return { uplift: out[1] ?? 0, distance: out[2] ?? 0, boundary: out[5] ?? 0 };
+  };
+  return { params, read };
+}
+
+function unit(v: Vec3): Vec3 {
+  const len = Math.hypot(v.x, v.y, v.z) || 1;
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function frame(dir: Vec3): { east: Vec3; north: Vec3 } {
+  const pole = Math.abs(dir.y) < 0.85 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const east = unit(cross(pole, dir));
+  const north = cross(dir, east);
+  return { east, north };
+}
+
+function heading(east: Vec3, north: Vec3, yaw: number): Vec3 {
+  return unit({
+    x: east.x * Math.cos(yaw) + north.x * Math.sin(yaw),
+    y: east.y * Math.cos(yaw) + north.y * Math.sin(yaw),
+    z: east.z * Math.cos(yaw) + north.z * Math.sin(yaw),
+  });
+}
+
+function nudge(dir: Vec3, axis: Vec3, angle: number): Vec3 {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return unit({
+    x: dir.x * c + axis.x * s,
+    y: dir.y * c + axis.y * s,
+    z: dir.z * c + axis.z * s,
+  });
+}
+
+function distanceGradient(read: (dir: Vec3) => ReliefHit, origin: Vec3): Vec3 {
+  const { east, north } = frame(origin);
+  const eps = 0.008;
+  const base = read(origin).distance;
+  const de = read(nudge(origin, east, eps)).distance - base;
+  const dn = read(nudge(origin, north, eps)).distance - base;
+  return unit({
+    x: east.x * de + north.x * dn,
+    y: east.y * de + north.y * dn,
+    z: east.z * de + north.z * dn,
+  });
+}
+
+function walkDistance(
+  read: (dir: Vec3) => ReliefHit,
+  origin: Vec3,
+  steps: number,
+  stepAngle: number,
+  sign: 1 | -1,
+): { distance: number; uplift: number; boundary: number }[] {
+  const rows = [{ ...read(origin) }];
+  let dir = origin;
+  for (let i = 0; i < steps; i++) {
+    const gradient = distanceGradient(read, dir);
+    const axis = sign < 0 ? { x: -gradient.x, y: -gradient.y, z: -gradient.z } : gradient;
+    dir = nudge(dir, axis, stepAngle);
+    rows.push({ ...read(dir) });
+  }
+  return rows;
+}
+
+function refine(
+  read: (dir: Vec3) => ReliefHit,
+  origin: Vec3,
+  score: (hit: ReliefHit) => number,
+): Vec3 {
+  let best = origin;
+  let bestScore = score(read(origin));
+  const { east, north } = frame(origin);
+  for (let ring = 1; ring <= 10; ring++) {
+    const ang = ring * 0.005;
+    for (let i = 0; i < 12; i++) {
+      const candidate = nudge(origin, heading(east, north, (i / 12) * Math.PI * 2), ang);
+      const value = score(read(candidate));
+      if (value > bestScore) {
+        best = candidate;
+        bestScore = value;
+      }
+    }
+  }
+  return best;
+}
+
+describe("mountain belts", () => {
+  it("is deterministic along a boundary", () => {
+    const first = reliefField(1);
+    const second = reliefField(1);
+    reliefField(9);
+    for (const dir of sphereSamples(24)) {
+      expect(second.read(dir)).toEqual(first.read(dir));
+    }
+  });
+
+  it("drops collision and arc relief across a narrow belt", () => {
+    const { read } = reliefField(1);
+    let peak: { dir: Vec3; uplift: number } | null = null;
+    let arc: { dir: Vec3; uplift: number; distance: number } | null = null;
+    let rift: { dir: Vec3; uplift: number } | null = null;
+    for (const dir of sphereSamples(1800)) {
+      const hit = read(dir);
+      if (
+        hit.boundary === BoundaryKind.collision &&
+        hit.distance < 0.03 &&
+        (!peak || hit.uplift > peak.uplift)
+      ) {
+        peak = { dir, uplift: hit.uplift };
+      }
+      if (
+        hit.boundary === BoundaryKind.subduction &&
+        hit.uplift > 0 &&
+        (!arc || hit.uplift > arc.uplift)
+      ) {
+        arc = { dir, uplift: hit.uplift, distance: hit.distance };
+      }
+      if (hit.boundary === BoundaryKind.rift && (!rift || hit.uplift < rift.uplift)) {
+        rift = { dir, uplift: hit.uplift };
+      }
+    }
+    if (!peak || !arc || !rift) throw new Error("expected collision, arc, and rift samples");
+    peak = {
+      dir: refine(read, peak.dir, (hit) =>
+        hit.boundary === BoundaryKind.collision && hit.distance < 0.04 ? hit.uplift : -1,
+      ),
+      uplift: 0,
+    };
+    peak.uplift = read(peak.dir).uplift;
+    arc = {
+      ...arc,
+      dir: refine(read, arc.dir, (hit) =>
+        hit.boundary === BoundaryKind.subduction && hit.uplift > 0 ? hit.uplift : -1,
+      ),
+    };
+    const arcHit = read(arc.dir);
+    arc.uplift = arcHit.uplift;
+    arc.distance = arcHit.distance;
+    rift = {
+      dir: refine(read, rift.dir, (hit) =>
+        hit.boundary === BoundaryKind.rift ? -hit.uplift - hit.distance * 40 : -1,
+      ),
+      uplift: 0,
+    };
+    rift.uplift = read(rift.dir).uplift;
+    expect(peak.uplift).toBeGreaterThan(80);
+
+    const section = walkDistance(read, peak.dir, 22, 0.01, 1);
+    const crest = section[0]?.uplift ?? 0;
+    const half = section.find((row) => row.distance > 0.012 && row.uplift < crest * 0.5);
+    const outer = section.find((row) => row.distance >= 0.11);
+    const far = section.filter((row) => row.distance >= 0.18).at(-1) ?? section.at(-1);
+    expect(half, JSON.stringify(section)).toBeDefined();
+    expect(half?.distance ?? 1).toBeLessThan(0.07);
+    expect(outer?.uplift ?? crest, JSON.stringify(section)).toBeLessThan(
+      Math.max(crest * 0.12, 20),
+    );
+    expect(Math.abs(far?.uplift ?? crest)).toBeLessThan(Math.max(crest * 0.08, 25));
+
+    expect(arc.distance).toBeGreaterThan(0.03);
+    expect(arc.distance).toBeLessThan(0.15);
+    const arcOut = walkDistance(read, arc.dir, 12, 0.008, 1);
+    const dropped = arcOut.find((row) => row.uplift < arc.uplift * 0.45);
+    expect(dropped, JSON.stringify(arcOut)).toBeDefined();
+    expect((dropped?.distance ?? 1) - arc.distance).toBeLessThan(0.06);
+
+    const riftSection = walkDistance(read, rift.dir, 24, 0.01, 1);
+    const floor = riftSection.find((row) => row.distance > 0.035 && row.distance < 0.075);
+    const rim = [...riftSection].reverse().find((row) => row.distance >= 0.155);
+    expect(floor, JSON.stringify(riftSection)).toBeDefined();
+    expect(floor?.uplift ?? 0).toBeLessThan(rift.uplift * 0.65);
+    if (rim) {
+      expect(Math.abs(rim.uplift)).toBeLessThan(Math.abs(rift.uplift) * 0.35);
+    }
+  });
+
+  it("keeps a long collision run with a lower pass", () => {
+    const { read } = reliefField(1);
+    let start: Vec3 | null = null;
+    let best = 0;
+    for (const dir of sphereSamples(1800)) {
+      const hit = read(dir);
+      if (hit.boundary !== BoundaryKind.collision || hit.distance > 0.02) continue;
+      if (hit.uplift > best) {
+        best = hit.uplift;
+        start = dir;
+      }
+    }
+    if (!start) throw new Error("expected a collision crest");
+
+    const trace = (origin: Vec3, turn: number): number[] => {
+      let dir = origin;
+      const across = distanceGradient(read, origin);
+      const along = unit(cross(origin, across));
+      let forward = turn > 0 ? along : { x: -along.x, y: -along.y, z: -along.z };
+      const values: number[] = [];
+      for (let step = 0; step < 70; step++) {
+        const { east, north } = frame(dir);
+        const baseYaw = Math.atan2(
+          forward.x * north.x + forward.y * north.y + forward.z * north.z,
+          forward.x * east.x + forward.y * east.y + forward.z * east.z,
+        );
+        let bestDir = dir;
+        let bestDistance = Number.POSITIVE_INFINITY;
+        let bestUplift = 0;
+        let bestForward = forward;
+        for (let k = -3; k <= 3; k++) {
+          const axis = heading(east, north, baseYaw + k * 0.22);
+          const side = unit(cross(dir, axis));
+          for (const extra of [-0.018, 0, 0.018]) {
+            const candidate = nudge(nudge(dir, axis, 0.028), side, extra);
+            const hit = read(candidate);
+            if (hit.boundary !== BoundaryKind.collision) continue;
+            if (hit.distance < bestDistance) {
+              bestDistance = hit.distance;
+              bestDir = candidate;
+              bestUplift = hit.uplift;
+              bestForward = axis;
+            }
+          }
+        }
+        if (!(bestDistance < 0.035)) break;
+        dir = bestDir;
+        forward = bestForward;
+        values.push(bestUplift);
+      }
+      return values;
+    };
+
+    const run = [...trace(start, -1).reverse(), best, ...trace(start, 1)];
+    const threshold = Math.max(...run) * 0.15;
+    let longest: number[] = [];
+    let current: number[] = [];
+    for (const value of run) {
+      if (value >= threshold) {
+        current.push(value);
+      } else {
+        if (current.length > longest.length) longest = current;
+        current = [];
+      }
+    }
+    if (current.length > longest.length) longest = current;
+    const length = longest.length * 0.028;
+    const high = Math.max(...longest);
+    const inner = longest.slice(
+      Math.floor(longest.length * 0.15),
+      Math.ceil(longest.length * 0.85),
+    );
+    const pass = inner.length > 0 ? Math.min(...inner) : 0;
+    expect(length, JSON.stringify({ length, high, pass, longest })).toBeGreaterThan(0.45);
+    expect(pass, JSON.stringify({ length, high, pass })).toBeLessThan(high * 0.5);
+    expect(pass).toBeGreaterThan(0);
   });
 });
