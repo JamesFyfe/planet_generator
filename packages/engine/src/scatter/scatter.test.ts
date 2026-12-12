@@ -17,6 +17,7 @@ import {
   keepScatterInstance,
   scatterFromChunk,
   scatterQualityProfile,
+  scatterTreeCover,
 } from "./scatter";
 import type { ScatterField } from "./scatter";
 
@@ -132,6 +133,8 @@ describe("surface scatter", () => {
     expect(Array.from(first.positions)).toEqual(Array.from(second.positions));
     expect(Array.from(first.kind)).toEqual(Array.from(second.kind));
     expect(Array.from(first.yaw)).toEqual(Array.from(second.yaw));
+    expect(Array.from(first.scale)).toEqual(Array.from(second.scale));
+    expect(Array.from(first.variant)).toEqual(Array.from(second.variant));
     expect(Array.from(first.family)).toEqual(Array.from(second.family));
     expect(Array.from(first.rank)).toEqual(Array.from(second.rank));
   });
@@ -203,41 +206,109 @@ describe("surface scatter", () => {
 
   it("gives forests, grassland, desert, and tundra different mixes", () => {
     const planet = params({ vegetationDensity: 1.2, rockDensity: 0.8 });
-    const forest = scatterFromChunk(
-      field({ step: 0.7, biome: biomeIndex("temperate_forest"), moisture: 0.75 }),
+    const totals = (biome: number, moisture: number, slope: number, sea: number, x0: number) => {
+      const counts = [0, 0, 0, 0];
+      for (let dx = 0; dx < 8; dx += 1) {
+        const placed = scatterFromChunk(
+          field({
+            step: 4,
+            lod: 8,
+            x: x0 + dx,
+            y: 24,
+            biome,
+            moisture,
+            slope,
+            sea,
+          }),
+          planet,
+        );
+        for (let kind = 0; kind < counts.length; kind += 1) {
+          counts[kind] += countKind(placed.kind, kind);
+        }
+      }
+      return counts;
+    };
+    const forest = totals(biomeIndex("temperate_forest"), 0.75, 0.12, 180, 4);
+    const grass = totals(biomeIndex("grassland"), 0.4, 0.12, 180, 4);
+    const desert = totals(biomeIndex("desert"), 0.08, 0.2, 180, 40);
+    const tundra = totals(biomeIndex("tundra"), 0.3, 0.12, 400, 70);
+    expect(forest[SCATTER_KIND_TREE] ?? 0).toBeGreaterThan(grass[SCATTER_KIND_TREE] ?? 0);
+    expect(grass[SCATTER_KIND_GRASS] ?? 0).toBeGreaterThan(0);
+    expect(desert[SCATTER_KIND_TREE] ?? 0).toBe(0);
+    expect(desert[SCATTER_KIND_SHRUB] ?? 0).toBeGreaterThan(0);
+    expect(desert[SCATTER_KIND_SHRUB] ?? 0).toBeLessThan((forest[SCATTER_KIND_TREE] ?? 0) / 2);
+    const meadow = (grass[SCATTER_KIND_GRASS] ?? 0) / Math.max(1, grass[SCATTER_KIND_TREE] ?? 0);
+    const woods = (forest[SCATTER_KIND_GRASS] ?? 0) / Math.max(1, forest[SCATTER_KIND_TREE] ?? 0);
+    expect(meadow).toBeGreaterThan(woods);
+    expect(tundra[SCATTER_KIND_TREE] ?? 0).toBeLessThan(forest[SCATTER_KIND_TREE] ?? 0);
+    expect(tundra[SCATTER_KIND_SHRUB] ?? 0).toBeGreaterThan(0);
+    expect(grass[SCATTER_KIND_TREE] ?? 0).toBeGreaterThan(0);
+  });
+
+  it("opens and closes the grove field along a walk", () => {
+    const planet = params({ seed: 1 });
+    const radius = planet.radius;
+    let low = 0;
+    let high = 0;
+    const first = scatterTreeCover(planet, { x: radius, y: 0, z: 0 });
+    expect(scatterTreeCover(planet, { x: radius, y: 0, z: 0 })).toBe(first);
+    for (let step = 0; step < 48; step += 1) {
+      const angle = (step / 48) * Math.PI * 2;
+      const cover = scatterTreeCover(planet, {
+        x: Math.cos(angle) * radius,
+        y: 0,
+        z: Math.sin(angle) * radius,
+      });
+      expect(cover).toBeGreaterThanOrEqual(0);
+      expect(cover).toBeLessThanOrEqual(1);
+      if (cover < 0.12) low += 1;
+      if (cover > 0.8) high += 1;
+    }
+    expect(low).toBeGreaterThan(0);
+    expect(high).toBeGreaterThan(0);
+  });
+
+  it("varies tree presence across neighboring cells in one biome", () => {
+    const planet = params({ seed: 1, vegetationDensity: 1, rockDensity: 0 });
+    const occupied = new Set<string>();
+    const empty = new Set<string>();
+    const binMeters = 36;
+    const placed = scatterFromChunk(
+      field({
+        lod: 8,
+        x: 12,
+        y: 36,
+        step: 8,
+        biome: biomeIndex("grassland"),
+        moisture: 0.5,
+        slope: 0.08,
+        sea: 200,
+      }),
       planet,
     );
-    const grass = scatterFromChunk(
-      field({ step: 0.7, biome: biomeIndex("grassland"), moisture: 0.4, x: 8 }),
-      planet,
-    );
-    const desert = scatterFromChunk(
-      field({ step: 0.7, biome: biomeIndex("desert"), moisture: 0.08, slope: 0.2, x: 9 }),
-      planet,
-    );
-    const tundra = scatterFromChunk(
-      field({ step: 0.7, biome: biomeIndex("tundra"), moisture: 0.3, sea: 400, x: 10 }),
-      planet,
-    );
-    expect(countKind(forest.kind, SCATTER_KIND_TREE)).toBeGreaterThan(
-      countKind(grass.kind, SCATTER_KIND_TREE),
-    );
-    expect(countKind(grass.kind, SCATTER_KIND_GRASS)).toBeGreaterThan(0);
-    expect(countKind(desert.kind, SCATTER_KIND_TREE)).toBe(0);
-    expect(countKind(desert.kind, SCATTER_KIND_SHRUB)).toBeGreaterThan(0);
-    expect(countKind(desert.kind, SCATTER_KIND_SHRUB)).toBeLessThan(
-      countKind(forest.kind, SCATTER_KIND_TREE) / 2,
-    );
-    expect(countKind(grass.kind, SCATTER_KIND_GRASS)).toBeLessThan(
-      countKind(forest.kind, SCATTER_KIND_TREE),
-    );
-    expect(countKind(forest.kind, SCATTER_KIND_ROCK)).toBeGreaterThan(
-      countKind(grass.kind, SCATTER_KIND_TREE),
-    );
-    expect(countKind(tundra.kind, SCATTER_KIND_TREE)).toBeLessThan(
-      countKind(forest.kind, SCATTER_KIND_TREE),
-    );
-    expect(countKind(tundra.kind, SCATTER_KIND_SHRUB)).toBeGreaterThan(0);
+    let maxX = 0;
+    let maxZ = 0;
+    const trees = new Map<string, number>();
+    for (let index = 0; index < placed.count; index += 1) {
+      const x = placed.positions[index * 3] ?? 0;
+      const z = placed.positions[index * 3 + 2] ?? 0;
+      maxX = Math.max(maxX, x);
+      maxZ = Math.max(maxZ, z);
+      if ((placed.kind[index] ?? 0) !== SCATTER_KIND_TREE) continue;
+      const key = `${Math.floor(x / binMeters)}:${Math.floor(z / binMeters)}`;
+      trees.set(key, (trees.get(key) ?? 0) + 1);
+    }
+    const cols = Math.max(1, Math.ceil(maxX / binMeters));
+    const rows = Math.max(1, Math.ceil(maxZ / binMeters));
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        const key = `${col}:${row}`;
+        if ((trees.get(key) ?? 0) > 0) occupied.add(key);
+        else empty.add(key);
+      }
+    }
+    expect(occupied.size).toBeGreaterThan(0);
+    expect(empty.size).toBeGreaterThan(occupied.size / 4);
   });
 
   it("keeps the same plants when a chunk splits", () => {

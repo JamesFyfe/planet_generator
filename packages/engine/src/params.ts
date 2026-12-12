@@ -701,7 +701,7 @@ export const PLANET_PARAM_REGISTRY = [
     label: "Rock density",
     min: 0,
     max: 2,
-    default: 1.15,
+    default: 0.9,
     step: 0.01,
     group: "Scatter",
   },

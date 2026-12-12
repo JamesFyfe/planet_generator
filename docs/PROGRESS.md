@@ -344,4 +344,24 @@ Screenshots, clouds off: `docs/screenshots/biomes/seed-1-orbit-biome.png` (large
 
 **Known issues.** The fixed seed 42 orbit still looks at open ocean, with land on the limb. Chunk-edge lighting seams are unchanged.
 
+## 2026-12-11 — Scatter variety: groves and low rocks
+
+**Changed.** Each family now has four CC0 Quaternius Ultimate Nature models. The tall Rock_1 and Rock_Moss_1 meshes are gone; the replacements are scaled so the long axis is at least 2.7 times the height and the short axis stays wider than the height. Default rock density is 0.9. Trees and shrubs follow a ~70 m cover field, so a grassland has clumps beside open grass, and grass thins inside the clump. Rocks cluster on a shorter field and stay sparse between outcrops. A parent chunk and the child that contains a plant still share yaw, scale, and kind. The aurora default is 0.8 again so the pole test matches the architecture table. No new npm dependency. `PLANET_PARAMS_VERSION` stays 12.
+
+Screenshots, seed 1, quality high, clouds off, weather intensity 0: `docs/screenshots/scatter-variety/seed-1-grassland.png` (open grass in front, a tree clump along the top of the frame), `seed-1-forest.png` (temperate forest stand on the far ground), `seed-1-desert.png`, `seed-1-rocks.png` (low wide slabs on bare rock, about 1.7 m up), and `seed-1-grassland-grove.png` (about 40 m up; tree clumps sit in open grass and are not an even lattice).
+
+**Unfinished.** Phase 9 presets and moons. The globe view and export are still out of scope.
+
+**Known issues.** On seed 1 the desert landing still looks off a cliff at night, so cactus does not read in that frame. Ground forest and grassland still include a drop beyond the stand. A plant can still appear or vanish where the coarse and fine grids disagree on slope or biome. Vegetation density still rebuilds chunks. Chunk-edge lighting seams are unchanged.
+
+**Next.** Phase 9: planet-type presets and a simple system of moons.
+
+## 2026-12-12 — Shelves, ranges, sub-biomes, and scatter merged
+
+**Changed.** The four branches landed together on main: flat continental shelves, narrow rigid ranges, local biome cover, and grove scatter with low wide rocks. The locked planet sample is the combined field. On the dune preset, eighty samples no longer include land above 1,600 m, so the salt test checks the highest of those samples instead. Coarse dune tiles may disagree by under a meter on a shared edge; fine tiles stay within about a decimeter.
+
+**Unfinished.** Phase 9 presets and moons. Volcanic arcs still use the wider lobe.
+
+**Known issues.** The notes on each branch above still apply. Seed 42's fixed orbit still looks at open ocean.
+
 **Next.** Phase 9: planet-type presets and a simple system of moons.
