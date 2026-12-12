@@ -6,6 +6,7 @@ import { terrainHeight } from "../terrain";
 import { getGlobalBake } from "../tectonics/bake";
 import { clamp, dot, smoothstep } from "../vec3";
 import { classifyBiome } from "./classify";
+import { applySubBiome } from "./subbiome";
 import {
   CLIMATE_BAKE_RESOLUTION,
   bilinearSample,
@@ -115,7 +116,7 @@ export function sampleClimate(
     slope: usedSlope,
     seaRelativeHeight,
   });
-  const biome = classifyBiome({
+  const classified = classifyBiome({
     temperature,
     moisture,
     seaRelativeHeight,
@@ -124,6 +125,7 @@ export function sampleClimate(
     shoreWidth: shoreWidthMeters(params.radius, params.amplitude * reliefScale(params.radius)),
     sharpness: params.biomeSharpness,
   });
+  const biome = applySubBiome(params, direction, classified, { temperature, moisture });
   return {
     temperature,
     moisture,

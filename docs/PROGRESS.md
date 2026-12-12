@@ -334,4 +334,14 @@ Screenshots, clouds off: `docs/screenshots/mountains/seed-1-orbit-terrain.png`, 
 
 **Known issues.** From orbit the ranges are a few chunks wide, so the crest looks blockier than the bake. Chunk-edge lighting seams are unchanged.
 
+## 2026-12-11 — Local cover inside climate regions
+
+**Changed.** After the regional classifier, `applySubBiome` may replace the stored biome id with an existing neighbor. Temperate forest and grassland trade meadows, savanna does the same with grass, boreal opens clearings into grassland or tundra, rainforest only breaks on its dry edge, and desert scrub is rare grassland. Ocean, ice, beach, wetland, alpine, and bare rock stay themselves. Temperature, moisture, and the 32-cell bake are unchanged. The grove is about 2.4 km on the 50 km planet, and the angle stays put when the radius changes. The aurora default in the vegetation commit was still 0; it is 0.8 again so the pole test matches the architecture note.
+
+Screenshots, clouds off: `docs/screenshots/biomes/seed-1-orbit-biome.png` (large climate regions, local mottling), `seed-1-low-biome.png` and `seed-1-low-terrain.png` (1.8 km up, temperate forest beside grassland), `seed-42-orbit-biome.png`.
+
+**Unfinished.** Phase 9 presets and moons.
+
+**Known issues.** The fixed seed 42 orbit still looks at open ocean, with land on the limb. Chunk-edge lighting seams are unchanged.
+
 **Next.** Phase 9: planet-type presets and a simple system of moons.

@@ -41,7 +41,7 @@ import {
 } from "./explore";
 import type { ControlInput, ExploreFrame, OrbitView } from "./explore";
 import { applyOrbitDrag, spherical } from "./orbit";
-import { findFieldPose, findShorePose, findSunsetPose } from "./shots";
+import { findBiomePairPose, findFieldPose, findShorePose, findSunsetPose } from "./shots";
 import { usePlanetStore } from "./store";
 import { terrainCacheKey } from "./terrainKey";
 
@@ -282,6 +282,26 @@ export function PlanetScene({
       },
       setTimeScale: (scale: number) => {
         usePlanetStore.getState().setTimeScale(scale);
+      },
+      frameBiomePair: () => {
+        const active = planetRef.current;
+        if (!active) return null;
+        const pose = findBiomePairPose(
+          (dir) => {
+            const hit = active.sample(dir);
+            return {
+              height: hit.height,
+              seaRelativeHeight: hit.seaRelativeHeight,
+              biomeId: hit.biomeId,
+            };
+          },
+          active.params.radius,
+          active.params.axialTilt,
+          active.params.rotationPeriod,
+        );
+        if (!pose) return null;
+        applyPose(pose);
+        return { biomeId: pose.biomeId, otherBiomeId: pose.otherBiomeId };
       },
       frameOrbit: () => {
         usePlanetStore.getState().setTimeScale(0);

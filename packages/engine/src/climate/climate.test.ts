@@ -24,6 +24,8 @@ import {
   MATERIAL_VOLCANIC,
 } from "../data/materials";
 import { createPlanet, defaultPlanetParams, type PlanetParams } from "../index";
+import { reliefScale } from "../relief";
+import { shoreWidthMeters } from "../shore";
 
 function withParams(patch: Partial<PlanetParams>): PlanetParams {
   return { ...defaultPlanetParams(), ...patch };
@@ -284,13 +286,18 @@ describe("climate bake", () => {
     for (let index = 0; index < bake.seaRelativeHeight.length; index++) {
       const height = bake.seaRelativeHeight[index] ?? 0;
       if (height < 0) continue;
-      const point = sampleClimate(
-        params,
-        climateCellDirection(index),
-        height,
-        bake.slope[index] ?? 0,
-      );
-      const id = BIOMES.find((biome) => biome.index === point.biomeId)?.id ?? "unknown";
+      const slope = bake.slope[index] ?? 0;
+      const point = sampleClimate(params, climateCellDirection(index), height, slope);
+      const parent = classifyBiome({
+        temperature: point.temperature,
+        moisture: point.moisture,
+        seaRelativeHeight: height,
+        slope,
+        materialId: point.materialId,
+        shoreWidth: shoreWidthMeters(params.radius, params.amplitude * reliefScale(params.radius)),
+        sharpness: params.biomeSharpness,
+      });
+      const id = BIOMES.find((biome) => biome.index === parent.biomeId)?.id ?? "unknown";
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     const land = [...counts.values()].reduce((sum, count) => sum + count, 0);
